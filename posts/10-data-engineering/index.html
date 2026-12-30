@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data engineering in 2026</title>
+<link rel="icon" href="/favicon/favicon.ico">
+<link rel="stylesheet" href="/style.css?v=5">
+
+</head>
+<body>
+<nav><a href="/">home</a> | <a href="/posts/">posts</a> | <a href="/til/">til</a> | <a href="/journey/">journey</a> | <a href="/about/">about</a></nav>
+<hr>
+<main>
+<h1>Data engineering in 2026</h1>
+<p><small>2026-12-30</small></p>
+<p>Ten years ago, doing data engineering properly meant signing a warehouse contract or running a Hadoop cluster, and in either case having a team whose job was to look after it. Today the same architecture can be built from a bucket of Parquet files, a small catalog service and a query engine that you install with <code>pip</code>, and this series is about how that change came about and what the result looks like when you take it apart.</p>
+<p>The series goes through the modern data stack one layer at a time, and for each layer it tries to explain what the layer is for, how it works inside, what it replaced and where it is still awkward to use. The argument that connects the posts is that the modern data stack now fits on a laptop: the pieces a large company runs (object storage, an open table format, a catalog, a transformation tool and an orchestrator) behave the same way at small scale, with nothing larger than a few containers, which means you can learn them by building something with them. That was never possible with a Teradata appliance.</p>
+<hr />
+<h2 id="the-posts">The posts</h2>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Post</th>
+<th>What it covers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>01</td>
+<td><a href="01-where-we-are/">Where we are</a></td>
+<td>From the nightly warehouse load to the lakehouse, and what actually changed</td>
+</tr>
+<tr>
+<td>02</td>
+<td><a href="02-parquet/">Parquet</a></td>
+<td>Inside the file: row groups, encodings, the footer, and why it suits S3</td>
+</tr>
+<tr>
+<td>03</td>
+<td><a href="03-iceberg/">Tables and catalogs: Iceberg</a></td>
+<td>Making files that cannot change into a table that can, and what the catalog does</td>
+</tr>
+<tr>
+<td>04</td>
+<td><a href="04-medallion-layers/">Bronze, silver and gold</a></td>
+<td>What goes in each layer, and why every load should be a replacement</td>
+</tr>
+<tr>
+<td>05</td>
+<td><a href="05-dbt-and-duckdb/">Transformation: dbt on DuckDB</a></td>
+<td>A <code>SELECT</code> per table, run by an engine that is a library</td>
+</tr>
+<tr>
+<td>06</td>
+<td><a href="06-orchestration/">Orchestration</a></td>
+<td>Airflow, scheduling on data rather than on the clock, Dagster and Prefect</td>
+</tr>
+<tr>
+<td>07</td>
+<td><a href="07-serving/">Serving</a></td>
+<td>Why the application reads a database and not the lake</td>
+</tr>
+<tr>
+<td>08</td>
+<td><a href="08-testing/">Testing and data quality</a></td>
+<td>Testing the code before merge and the data on every build</td>
+</tr>
+<tr>
+<td>09</td>
+<td><a href="09-running-it/">Running it</a></td>
+<td>The same five services on a laptop, a small cluster and in the cloud</td>
+</tr>
+</tbody>
+</table>
+<p>The posts build on each other, although each one should make sense by itself if you only care about its topic. The posts on <a href="02-parquet/">Parquet</a> and <a href="03-iceberg/">Iceberg</a> are the most technical, and the one on <a href="04-medallion-layers/">bronze, silver and gold</a> is the one I would recommend if you only read one, because its advice applies whichever tools you end up using.</p>
+<h2 id="how-the-series-works">How the series works</h2>
+<p>Each post takes one layer and starts with the problem that layer solves and what people did before it existed. It then opens the layer up, and wherever I can I show real output and measure things (file sizes, bytes read, request counts, timings) instead of describing them. Each post also spends some time on what is wrong with the tool in question, because all of them have sharp edges and tutorials tend to leave those out.</p>
+<p>The measurements come from a small pipeline I built on this stack, which loads time-series data from a few public APIs every day into about thirty tables. It is small on purpose, to the point where four weeks of data comes to 33 MB, because small data shows the mechanics just as well as large data does and has the advantage that you can inspect all of it.</p>
+<p>The stack I used is one choice among several at every layer, and each post covers the alternatives alongside the tool I picked:</p>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>What I used</th>
+<th>Also covered</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>File format</td>
+<td>Parquet</td>
+<td>CSV and JSON for comparison, Lance, Vortex</td>
+</tr>
+<tr>
+<td>Table format</td>
+<td>Iceberg</td>
+<td>Delta Lake, Hudi, DuckLake</td>
+</tr>
+<tr>
+<td>Catalog</td>
+<td>Lakekeeper</td>
+<td>Polaris, Unity, Nessie, Glue, S3 Tables</td>
+</tr>
+<tr>
+<td>Engine</td>
+<td>DuckDB</td>
+<td>Spark, Polars, cloud warehouses</td>
+</tr>
+<tr>
+<td>Transformation</td>
+<td>dbt</td>
+<td>SQLMesh, plain Python</td>
+</tr>
+<tr>
+<td>Orchestrator</td>
+<td>Airflow 3</td>
+<td>Dagster, Prefect, cron</td>
+</tr>
+<tr>
+<td>Serving</td>
+<td>Postgres</td>
+<td>Reading the lake directly, DuckDB in the browser</td>
+</tr>
+</tbody>
+</table>
+<h2 id="the-mental-model-to-carry-forward">The mental model to carry forward</h2>
+<p>If you take only a few ideas away from the series, these are the ones I would want them to be:</p>
+<ol>
+<li><strong>Storage and compute are separate.</strong> The data is files in a bucket that you own, and an engine is something you point at those files, which means you can change your mind about the engine later without moving the data.</li>
+<li><strong>A table is a list of files.</strong> The table format keeps that list, and changing the list is the only way to change the table. Most of what is good about Iceberg follows from that one decision.</li>
+<li><strong>Keep what the source sent.</strong> If you store the raw data before doing anything to it, every layer above can be rebuilt when you find a mistake.</li>
+<li><strong>Replace rather than append.</strong> If each build covers one day and overwrites it, then a retry, a revision from the source and a backfill all become the same operation.</li>
+<li><strong>Keep the orchestrator thin.</strong> It should know what to run and when, while the work itself lives in plain functions that you can call from a test.</li>
+<li><strong>Most data is small.</strong> One machine with an in-process engine handles more than you would expect, so it makes sense to reach for a cluster only once you have measured that you need one.</li>
+</ol>
+<h2 id="further-reading">Further reading</h2>
+<ul>
+<li>Martin Kleppmann, <a href="https://dataintensive.net/"><em>Designing Data-Intensive Applications</em></a>, which is still the best book on the foundations</li>
+<li>Joe Reis and Matt Housley, <em>Fundamentals of Data Engineering</em>, a good map of the whole field</li>
+<li>Ralph Kimball, <em>The Data Warehouse Toolkit</em>, which is old but whose modelling advice has aged well</li>
+<li>Armbrust et al., <a href="https://www.cidrdb.org/cidr2021/papers/cidr2021_paper17.pdf"><em>Lakehouse: A New Generation of Open Platforms</em></a> (2021)</li>
+<li>Jordan Tigani, <a href="https://motherduck.com/blog/big-data-is-dead/"><em>Big Data is Dead</em></a> (2023)</li>
+<li>The <a href="https://parquet.apache.org/docs/file-format/">Parquet</a> and <a href="https://iceberg.apache.org/spec/">Iceberg</a> specifications, both of which are more readable than you might expect</li>
+</ul>
+<ul>
+<li><a href="/posts/10-data-engineering/01-where-we-are/">01 - Where we are</a></li>
+<li><a href="/posts/10-data-engineering/02-parquet/">02 - Parquet</a></li>
+<li><a href="/posts/10-data-engineering/03-iceberg/">03 - Tables and catalogs: Iceberg</a></li>
+<li><a href="/posts/10-data-engineering/04-medallion-layers/">04 - Bronze, silver and gold</a></li>
+<li><a href="/posts/10-data-engineering/05-dbt-and-duckdb/">05 - Transformation: dbt on DuckDB</a></li>
+<li><a href="/posts/10-data-engineering/06-orchestration/">06 - Orchestration</a></li>
+<li><a href="/posts/10-data-engineering/07-serving/">07 - Serving</a></li>
+<li><a href="/posts/10-data-engineering/08-testing/">08 - Testing and data quality</a></li>
+<li><a href="/posts/10-data-engineering/09-running-it/">09 - Running it</a></li>
+</ul>
+<hr>
+<p><a href="/posts/10-data-engineering/01-where-we-are/">01 - Where we are</a> &rarr;</p>
+</main>
+<hr>
+<footer><a href="https://github.com/jfgrea27">github</a> | <a href="https://www.linkedin.com/in/james-rea/">linkedin</a> | <a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a></footer>
+</body>
+</html>

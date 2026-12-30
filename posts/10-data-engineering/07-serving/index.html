@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>07 - Serving</title>
+<link rel="icon" href="/favicon/favicon.ico">
+<link rel="stylesheet" href="/style.css?v=5">
+
+</head>
+<body>
+<nav><a href="/">home</a> | <a href="/posts/">posts</a> | <a href="/til/">til</a> | <a href="/journey/">journey</a> | <a href="/about/">about</a></nav>
+<hr>
+<main>
+<p><a href="/posts/10-data-engineering/">&larr; Data engineering in 2026</a></p>
+<h1>07 - Serving</h1>
+<p><small>2026-12-30</small></p>
+<p>Six posts into this series, nobody has actually looked at the data yet. This post covers the final step, which takes the gold tables in the lake and turns them into a chart on a public web page.</p>
+<p>It is a short post, and it contains the decision that is most likely to look like a contradiction, because after five posts arguing for open files in object storage, the dashboard ends up reading from a Postgres database.</p>
+<table>
+<thead>
+<tr>
+<th>Section</th>
+<th>You'll learn</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#why-not-read-the-lake">Why not read the lake</a></td>
+<td>Coupling, credentials, cold starts</td>
+</tr>
+<tr>
+<td><a href="#a-fourth-layer">A fourth layer</a></td>
+<td>Serving tables, shaped for what is drawn</td>
+</tr>
+<tr>
+<td><a href="#one-run-two-stores">One run, two stores</a></td>
+<td>DuckDB reading Iceberg and writing Postgres</td>
+</tr>
+<tr>
+<td><a href="#the-numbers">The numbers</a></td>
+<td>Milliseconds against seconds</td>
+</tr>
+<tr>
+<td><a href="#least-privilege">Least privilege</a></td>
+<td>A role that can only <code>SELECT</code></td>
+</tr>
+<tr>
+<td><a href="#a-contract-in-a-yaml-file">A contract in a YAML file</a></td>
+<td>Failing a test, not the page</td>
+</tr>
+<tr>
+<td><a href="#what-id-do-differently">What I'd do differently</a></td>
+<td>The shortcut in this design</td>
+</tr>
+<tr>
+<td><a href="#the-general-pattern">The general pattern</a></td>
+<td>Lake for analysis, database for serving</td>
+</tr>
+</tbody>
+</table>
+<h2 id="why-not-read-the-lake">Why not read the lake</h2>
+<p>Suppose the application is a dashboard, meaning a web page with a few charts for a single day along with some trends across days. Mine is a <a href="https://streamlit.io/">Streamlit</a> app. The obvious way to build it is to have the app open DuckDB, attach the catalog and query a gold table, which has the appeal of requiring nothing new to run.</p>
+<p>I decided against that approach for three reasons. The first is coupling. Gold tables are shaped for analysis and they change whenever the analysis needs them to, for instance when a column is renamed or a feature is dropped, and a public page should not break because somebody was running a modelling experiment.</p>
+<p>The second reason is credentials. In order to read the lake, the app needs an S3 key and a network path to the catalog, and in my deployment the catalog runs without any authentication. That is acceptable inside a cluster, but it is not something I would want to place behind a web page that anybody can load. As a general principle, a dashboard should hold the weakest credential that still allows it to do its job.</p>
+<p>The third reason is cold starts. Each query against the lake involves a round trip to the catalog, followed by fetching manifest files and then reading Parquet from object storage. That is fine for a pipeline, but for a page that somebody is waiting on it is slow enough to be noticeable.</p>
+<p>There is also a fourth reason, which concerns the future. If a real-time feed is ever added, it will deliver one message at a time, and <a href="../03-iceberg/">post 03</a> showed what a commit per day does to an Iceberg table, so a commit per message would be considerably worse. Postgres, by contrast, handles single-row upserts all day without any difficulty.</p>
+<h2 id="a-fourth-layer">A fourth layer</h2>
+<p>The solution is one more layer on top of gold. I call it <strong>presentation</strong>, although <em>serving layer</em> is the more common name, and mine contains two tables:</p>
+<table>
+<thead>
+<tr>
+<th>Table</th>
+<th>One row per</th>
+<th>Drawn as</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>presentation.half_hourly</code></td>
+<td>half hour</td>
+<td>the single-day view</td>
+</tr>
+<tr>
+<td><code>presentation.daily</code></td>
+<td>day</td>
+<td>the trends view and headline figures</td>
+</tr>
+</tbody>
+</table>
+<p>The rule for these tables is that <strong>they are shaped for what is drawn</strong>. The dashboard selects columns and filters on a date, and it does not join, aggregate or compute anything, because whatever arithmetic a chart requires has already been done in SQL, where it can be tested.</p>
+<p>This is part of the daily model:</p>
+<div class="highlight"><span class="filename">SQL</span><pre><span></span><code><span class="k">SELECT</span>
+<span class="w">    </span><span class="n">reading_date</span><span class="p">,</span>
+<span class="w">    </span><span class="k">cast</span><span class="p">(</span><span class="k">avg</span><span class="p">(</span><span class="n">demand_mw</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">double</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">demand_mean_mw</span><span class="p">,</span>
+<span class="w">    </span><span class="k">cast</span><span class="p">(</span><span class="k">max</span><span class="p">(</span><span class="n">demand_mw</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="nb">bigint</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">demand_peak_mw</span><span class="p">,</span>
+<span class="w">    </span><span class="n">max_by</span><span class="p">(</span><span class="n">period_start</span><span class="p">,</span><span class="w"> </span><span class="n">demand_mw</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">demand_peak_at</span><span class="p">,</span>
+
+<span class="w">    </span><span class="c1">-- A level in MW held for half an hour is half as many MWh.</span>
+<span class="w">    </span><span class="k">cast</span><span class="p">(</span><span class="k">sum</span><span class="p">(</span><span class="n">output_mw</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">2</span><span class="p">.</span><span class="mi">0</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">double</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">output_mwh</span><span class="p">,</span>
+<span class="w">    </span><span class="c1">-- Of the day&#39;s total, not the mean of the periods&#39; shares.</span>
+<span class="w">    </span><span class="k">cast</span><span class="p">(</span><span class="k">sum</span><span class="p">(</span><span class="n">renewable_mw</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="k">nullif</span><span class="p">(</span><span class="k">sum</span><span class="p">(</span><span class="n">output_mw</span><span class="p">),</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">double</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">renewable_share</span><span class="p">,</span>
+<span class="w">    </span><span class="p">...</span>
+<span class="k">FROM</span><span class="w"> </span><span class="n">periods</span>
+<span class="k">GROUP</span><span class="w"> </span><span class="k">BY</span><span class="w"> </span><span class="n">reading_date</span>
+</code></pre></div>
+<p>Two of the comments in that model mark mistakes that are easy to make in dashboard code. Power in megawatts held for half an hour amounts to half as much energy in megawatt-hours, so simply summing the half-hourly megawatt figures overstates the day's total by a factor of two. And a share for the whole day is one total divided by another, which is not the same as the average of 48 half-hourly percentages. Both of these are the kind of calculation that tends to end up wrong inside a chart callback and never gets a test, whereas here they sit in a model that has tests around it.</p>
+<p>As a result, the app's data access can be as plain as possible:</p>
+<div class="highlight"><span class="filename">Python</span><pre><span></span><code><span class="k">def</span> <span class="nf">half_hourly</span><span class="p">(</span><span class="n">day</span><span class="p">:</span> <span class="n">date</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">pl</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;One row per half hour of `day`, in order.&quot;&quot;&quot;</span>
+    <span class="k">return</span> <span class="n">_read</span><span class="p">(</span><span class="s2">&quot;half_hourly&quot;</span><span class="p">,</span> <span class="n">HALF_HOURLY</span><span class="p">,</span> <span class="n">day</span><span class="p">,</span> <span class="n">day</span><span class="p">,</span> <span class="s2">&quot;period&quot;</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><span class="filename">SQL</span><pre><span></span><code><span class="k">SELECT</span><span class="w"> </span><span class="o">&lt;</span><span class="n">columns</span><span class="o">&gt;</span><span class="w"> </span><span class="k">FROM</span><span class="w"> </span><span class="n">presentation</span><span class="p">.</span><span class="n">half_hourly</span>
+<span class="k">WHERE</span><span class="w"> </span><span class="n">reading_date</span><span class="w"> </span><span class="k">BETWEEN</span><span class="w"> </span><span class="o">%</span><span class="n">s</span><span class="w"> </span><span class="k">AND</span><span class="w"> </span><span class="o">%</span><span class="n">s</span><span class="w"> </span><span class="k">ORDER</span><span class="w"> </span><span class="k">BY</span><span class="w"> </span><span class="k">period</span>
+</code></pre></div>
+<p>It is important to understand that a presentation table is a copy and not a record. Everything in it can be rebuilt from gold, and gold can be rebuilt from bronze, so if the Postgres volume were lost, no data would be lost along with it.</p>
+<h2 id="one-run-two-stores">One run, two stores</h2>
+<p>The data gets from Iceberg into Postgres in the same way that it gets from silver to gold, which is through a dbt model.</p>
+<p>This works because of the DuckDB feature described in <a href="../05-dbt-and-duckdb/">post 05</a>. The run has the Iceberg catalog attached under the name <code>lake</code> and Postgres attached under the name <code>serving</code>, and a SQL statement can read from one and write to the other. The presentation models are directed to Postgres by a single setting:</p>
+<div class="highlight"><span class="filename">YAML</span><pre><span></span><code><span class="nt">presentation</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">+database</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;{{</span><span class="nv"> </span><span class="s">&#39;serving&#39;</span><span class="nv"> </span><span class="s">if</span><span class="nv"> </span><span class="s">target.name</span><span class="nv"> </span><span class="s">==</span><span class="nv"> </span><span class="s">&#39;lake&#39;</span><span class="nv"> </span><span class="s">else</span><span class="nv"> </span><span class="s">&#39;lake&#39;</span><span class="nv"> </span><span class="s">}}&quot;</span>
+<span class="w">  </span><span class="nt">+schema</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">presentation</span>
+</code></pre></div>
+<p>The <code>half_hourly</code> model is therefore an ordinary model that selects from a gold table in Iceberg and is materialised in Postgres. The replacement of a day by <code>delete+insert</code> works in the same way as it does everywhere else, and in Airflow the two tables are simply two more entries in the list shown in <a href="../06-orchestration/">post 06</a>, scheduled on the gold asset that they read.</p>
+<p>There is no export script, no synchronisation tool and no second scheduler involved. I find this to be the most persuasive demonstration of what an in-process engine can do, because DuckDB is performing a job here (moving data between two systems) that a few years ago was a category of product in its own right.</p>
+<h2 id="the-numbers">The numbers</h2>
+<p>I timed the same read in both ways on my laptop, fetching one day of 48 rows. Both stores were running locally, so the network did not favour either of them.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th style="text-align: right;">Postgres</th>
+<th style="text-align: right;">DuckDB on the lake</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Set up (connect / load extensions and attach catalog)</td>
+<td style="text-align: right;">70 ms</td>
+<td style="text-align: right;">1,400 ms</td>
+</tr>
+<tr>
+<td>First query</td>
+<td style="text-align: right;">20 ms</td>
+<td style="text-align: right;">380 ms</td>
+</tr>
+<tr>
+<td>Same query again</td>
+<td style="text-align: right;">6 to 10 ms</td>
+<td style="text-align: right;">60 to 80 ms</td>
+</tr>
+</tbody>
+</table>
+<p>These figures do not mean that the lake is slow, since less than half a second for a cold analytical read from object storage is a good result. A dashboard, however, pays the set-up cost in every new process, and with real S3 in place of a container on localhost each of those requests would gain tens of milliseconds. Postgres with an index on the date column responds before a person has time to notice.</p>
+<p>Streamlit also caches what it reads for ten minutes, given that the tables only change once a day, so Postgres receives only a handful of queries an hour regardless of how many people are looking at the page.</p>
+<h2 id="least-privilege">Least privilege</h2>
+<p>The database has two roles. The <code>serving</code> role owns the <code>presentation</code> schema, and the pipeline connects as this role in order to write. The <code>dashboard</code> role can read that schema and is not permitted to do anything else.</p>
+<p>These are the grants, taken from the Postgres setup on the cluster:</p>
+<div class="highlight"><span class="filename">SQL</span><pre><span></span><code><span class="k">CREATE</span><span class="w"> </span><span class="k">SCHEMA</span><span class="w"> </span><span class="k">IF</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">EXISTS</span><span class="w"> </span><span class="n">presentation</span><span class="w"> </span><span class="k">AUTHORIZATION</span><span class="w"> </span><span class="n">serving</span><span class="p">;</span>
+<span class="k">GRANT</span><span class="w"> </span><span class="k">USAGE</span><span class="w"> </span><span class="k">ON</span><span class="w"> </span><span class="k">SCHEMA</span><span class="w"> </span><span class="n">presentation</span><span class="w"> </span><span class="k">TO</span><span class="w"> </span><span class="n">dashboard</span><span class="p">;</span>
+<span class="k">GRANT</span><span class="w"> </span><span class="k">SELECT</span><span class="w"> </span><span class="k">ON</span><span class="w"> </span><span class="k">ALL</span><span class="w"> </span><span class="n">TABLES</span><span class="w"> </span><span class="k">IN</span><span class="w"> </span><span class="k">SCHEMA</span><span class="w"> </span><span class="n">presentation</span><span class="w"> </span><span class="k">TO</span><span class="w"> </span><span class="n">dashboard</span><span class="p">;</span>
+<span class="k">ALTER</span><span class="w"> </span><span class="k">DEFAULT</span><span class="w"> </span><span class="k">PRIVILEGES</span><span class="w"> </span><span class="k">FOR</span><span class="w"> </span><span class="k">ROLE</span><span class="w"> </span><span class="n">serving</span><span class="w"> </span><span class="k">IN</span><span class="w"> </span><span class="k">SCHEMA</span><span class="w"> </span><span class="n">presentation</span>
+<span class="w">    </span><span class="k">GRANT</span><span class="w"> </span><span class="k">SELECT</span><span class="w"> </span><span class="k">ON</span><span class="w"> </span><span class="n">TABLES</span><span class="w"> </span><span class="k">TO</span><span class="w"> </span><span class="n">dashboard</span><span class="p">;</span>
+</code></pre></div>
+<p>The final statement is more important than it looks. <code>GRANT ... ON ALL TABLES</code> only covers the tables that exist at the moment it is run, whereas <code>ALTER DEFAULT PRIVILEGES</code> covers any tables that <code>serving</code> creates afterwards, so that the first time dbt builds a new presentation table, the dashboard is already able to read it.</p>
+<p>The dashboard's container holds a single secret, which is a connection string for the <code>dashboard</code> role. If the app were compromised, the attacker would be able to read two tables whose contents are on the public page anyway. In the design where the app reads the lake, that same container would be holding an S3 key for the entire bucket.</p>
+<h2 id="a-contract-in-a-yaml-file">A contract in a YAML file</h2>
+<p>There are now two packages that depend on the same table, since the pipeline writes it and the dashboard reads it, and they are deployed separately. If somebody renames a column in the model, the dashboard will break at run time on the public page.</p>
+<p>A small test closes that gap. The presentation models have a <code>schema.yml</code> file that lists every column, and the dashboard has a dictionary of the columns that it reads. The test checks that the second is a subset of the first:</p>
+<div class="highlight"><span class="filename">Python</span><pre><span></span><code><span class="n">SCHEMA</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="n">Path</span><span class="p">(</span><span class="vm">__file__</span><span class="p">)</span><span class="o">.</span><span class="n">parents</span><span class="p">[</span><span class="mi">2</span><span class="p">]</span>
+    <span class="o">/</span> <span class="s2">&quot;pipeline/dbt/models/presentation/schema.yml&quot;</span>
+<span class="p">)</span>
+
+<span class="nd">@pytest</span><span class="o">.</span><span class="n">mark</span><span class="o">.</span><span class="n">parametrize</span><span class="p">(</span>
+    <span class="p">(</span><span class="s2">&quot;table&quot;</span><span class="p">,</span> <span class="s2">&quot;read&quot;</span><span class="p">),</span>
+    <span class="p">[(</span><span class="s2">&quot;half_hourly&quot;</span><span class="p">,</span> <span class="n">data</span><span class="o">.</span><span class="n">HALF_HOURLY</span><span class="p">),</span> <span class="p">(</span><span class="s2">&quot;daily&quot;</span><span class="p">,</span> <span class="n">data</span><span class="o">.</span><span class="n">DAILY</span><span class="p">)],</span>
+<span class="p">)</span>
+<span class="k">def</span> <span class="nf">test_every_column_read_is_promised</span><span class="p">(</span><span class="n">table</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">read</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="k">assert</span> <span class="nb">set</span><span class="p">(</span><span class="n">read</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="n">promised</span><span class="p">(</span><span class="n">table</span><span class="p">)</span>
+</code></pre></div>
+<p>The pipeline's own tests check that the tables are built with exactly the columns listed in <code>schema.yml</code>. The YAML file therefore acts as a <strong>contract</strong>, with the producer tested against it on one side and the consumer tested against it on the other, so that a renamed column fails CI in whichever package has not kept up.</p>
+<p>"Data contracts" have become a product category with platforms and conference talks devoted to them, but the underlying idea is as small as this: write the interface down and test both sides against it. Within a single repository, that comes to about twelve lines of pytest.</p>
+<h2 id="what-id-do-differently">What I'd do differently</h2>
+<p>The shortcut in this design is that dbt writes to Postgres directly, and that has a cost, which is that every dbt run against the lake now requires Postgres to be reachable. This includes runs that only build silver tables, because the attachment is made when the run starts. A Postgres outage therefore stops the whole pipeline, when it ought only to stop the dashboard from updating.</p>
+<p>A cleaner design would build the presentation tables in the lake like any other layer and have a separate small job copy them into Postgres. The lake would then have no dependency on the serving store, and the copy could fail and be retried independently. Moving data out of an analytical store and into an operational one in this way has a name, <em>reverse ETL</em>, and there are tools sold for the purpose, although at this scale it amounts to a <code>COPY</code> statement.</p>
+<p>I took the shortcut because it was a single line of YAML, and I would take it again for a first version, but it is the part of the design that I would fix first.</p>
+<h2 id="the-general-pattern">The general pattern</h2>
+<p>Taking a step back, the arrangement described here is common enough that it is worth describing in general terms. The <strong>lake</strong> holds everything, including history, in open formats, and it is read by pipelines, notebooks and model training, with queries that are large and take seconds. A <strong>serving store</strong> holds a small, shaped and disposable copy of what a particular application needs, with queries that are tiny and take milliseconds.</p>
+<p>Postgres is the serving store in my case. In other systems it might be Redis, Elasticsearch, a feature store for machine learning, or ClickHouse when the application is itself analytical. The lake format is chosen for its openness and the serving store for its access pattern, and neither is a replacement for the other.</p>
+<p>This also does not undo the argument of <a href="../03-iceberg/">post 03</a>. A database makes a poor lake because it ties every reader and writer to a single engine, but these particular tables have exactly one writer and one reader.</p>
+<p>There is one alternative that I should mention, because a good deal of effort is currently going into it, which is to skip the serving database altogether and have the browser query Parquet files directly using DuckDB compiled to WebAssembly. For public, read-only data of this kind it would work, and there would be no server at all, although I have not tried it here.</p>
+<p>To summarise, the dashboard reads a small Postgres schema and not the lake, which gives it less coupling to the analytical tables, a weaker credential and faster cold reads. The presentation tables are shaped for the charts, so the app only selects and filters and does no arithmetic of its own, and DuckDB reads Iceberg and writes Postgres within a single dbt run. A read-only role and a column contract help to ensure that the public page is not the place where failures first show up.</p>
+<p>The next post looks at how all of this is tested, under the heading of <a href="../08-testing/">testing and data quality</a>.</p>
+<hr>
+<p>&larr; <a href="/posts/10-data-engineering/06-orchestration/">06 - Orchestration</a> | <a href="/posts/10-data-engineering/08-testing/">08 - Testing and data quality</a> &rarr;</p>
+</main>
+<hr>
+<footer><a href="https://github.com/jfgrea27">github</a> | <a href="https://www.linkedin.com/in/james-rea/">linkedin</a> | <a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a></footer>
+</body>
+</html>

@@ -787,7 +787,7 @@ alt-svc: h3=&quot;:443&quot;; ma=86400
 <p>The thing that surprised me most when writing osiview was how independent the layers are. Ethernet frames don't line up with IP routes, TCP segments don't line up with TLS records, and TLS records don't line up with HTTP messages. Each layer only trusts the length and type fields in its own header, and hands the rest up. That is exactly what makes the stack work: you can swap Ethernet for Wi-Fi, IPv4 for IPv6 or HTTP/1.1 for HTTP/2, and nothing above or below needs to know.</p>
 <p>If you want to look at your own traffic this way, the code is in the <a href="https://github.com/jfgrea27/osiview">osiview</a> repository. Every module starts with an explanation of its protocol and cites the RFC sections it implements. <code>osiview read</code> also decodes any pcap file, so you can point it at a Wireshark capture too.</p>
 <hr>
-<p><a href="/posts/08-dynamodb-patterns/">DynamoDB patterns</a> &rarr;</p>
+<p>&larr; <a href="/posts/10-data-engineering/09-running-it/">09 - Running it</a> | <a href="/posts/08-dynamodb-patterns/">DynamoDB patterns</a> &rarr;</p>
 </main>
 <hr>
 <footer><a href="https://github.com/jfgrea27">github</a> | <a href="https://www.linkedin.com/in/james-rea/">linkedin</a> | <a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a></footer>

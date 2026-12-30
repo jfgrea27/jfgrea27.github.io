@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>04 - Bronze, silver and gold</title>
+<link rel="icon" href="/favicon/favicon.ico">
+<link rel="stylesheet" href="/style.css?v=5">
+
+</head>
+<body>
+<nav><a href="/">home</a> | <a href="/posts/">posts</a> | <a href="/til/">til</a> | <a href="/journey/">journey</a> | <a href="/about/">about</a></nav>
+<hr>
+<main>
+<p><a href="/posts/10-data-engineering/">&larr; Data engineering in 2026</a></p>
+<h1>04 - Bronze, silver and gold</h1>
+<p><small>2026-12-30</small></p>
+<p>The previous two posts covered files (<a href="../02-parquet/">Parquet</a>) and tables (<a href="../03-iceberg/">Iceberg</a>), and this one is about what to put in those tables.</p>
+<p>The usual answer is the <strong>medallion architecture</strong>, in which there are three layers of tables called bronze, silver and gold, and each layer is built from the one before it. The name comes from Databricks' marketing, although the idea is older than the name, and earlier generations of data engineers called the same layers <em>raw / cleaned / curated</em> or <em>staging / intermediate / marts</em>. What the layers are called matters much less than each of them having exactly one job.</p>
+<p>I got this wrong the first time I built a pipeline on this stack, so that is where the post starts.</p>
+<table>
+<thead>
+<tr>
+<th>Section</th>
+<th>You'll learn</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#how-to-get-it-wrong">How to get it wrong</a></td>
+<td>Typed bronze, and what it costs</td>
+</tr>
+<tr>
+<td><a href="#bronze">Bronze</a></td>
+<td>What the source sent, and nothing else</td>
+</tr>
+<tr>
+<td><a href="#silver">Silver</a></td>
+<td>The same records, typed and de-duplicated</td>
+</tr>
+<tr>
+<td><a href="#gold">Gold</a></td>
+<td>Tables shaped for the people who read them</td>
+</tr>
+<tr>
+<td><a href="#replace-dont-append">Replace, don't append</a></td>
+<td>Idempotent loads, one day at a time</td>
+</tr>
+<tr>
+<td><a href="#what-is-a-day">What is a day?</a></td>
+<td>Time zones, in one place</td>
+</tr>
+<tr>
+<td><a href="#late-and-revised-data">Late and revised data</a></td>
+<td>Why "yesterday" is not one load</td>
+</tr>
+<tr>
+<td><a href="#what-it-costs">What it costs</a></td>
+<td>Storage, speed, and silent nulls</td>
+</tr>
+</tbody>
+</table>
+<h2 id="how-to-get-it-wrong">How to get it wrong</h2>
+<p>My first version had two layers. An ingestion job called the source API, parsed each record into a typed Python model and wrote the typed columns to a table that I called bronze, and then a second layer joined and aggregated those tables into what I called silver.</p>
+<p>That design did not last long, for three reasons. The first was that I had no copy of what the source had actually sent, so if the parser had a bug or misread a field, the only way to repair the data was to fetch all of it again. The second was that invalid records simply vanished, because a record that failed validation was never stored anywhere, and I could not even count how many there had been. The third was that a change of format at the source would have caused an outage: if the source renamed a field, the parser in the ingestion path would fail the load, and the data for that day would not be captured at all until somebody fixed the code.</p>
+<p>This is the old ETL problem from <a href="../01-where-we-are/">post 01</a>, where the transformation happens before the load and the original is lost as a result. I had given my tables the layer names of a modern lake while keeping the behaviour of a warehouse from 2005.</p>
+<h2 id="bronze">Bronze</h2>
+<p>The rule I follow now is that <strong>bronze is what the source sent</strong>. Every bronze table has the same three columns regardless of which source it holds:</p>
+<div class="highlight"><span class="filename">Python</span><pre><span></span><code><span class="n">SCHEMA</span> <span class="o">=</span> <span class="n">pa</span><span class="o">.</span><span class="n">schema</span><span class="p">(</span>
+    <span class="p">[</span>
+        <span class="n">pa</span><span class="o">.</span><span class="n">field</span><span class="p">(</span><span class="s2">&quot;load_day&quot;</span><span class="p">,</span> <span class="n">pa</span><span class="o">.</span><span class="n">date32</span><span class="p">()),</span>       <span class="c1"># the day the load was for</span>
+        <span class="n">pa</span><span class="o">.</span><span class="n">field</span><span class="p">(</span><span class="s2">&quot;ingested_at&quot;</span><span class="p">,</span> <span class="n">pa</span><span class="o">.</span><span class="n">timestamp</span><span class="p">(</span><span class="s2">&quot;us&quot;</span><span class="p">,</span> <span class="n">tz</span><span class="o">=</span><span class="s2">&quot;UTC&quot;</span><span class="p">)),</span>
+        <span class="n">pa</span><span class="o">.</span><span class="n">field</span><span class="p">(</span><span class="s2">&quot;payload&quot;</span><span class="p">,</span> <span class="n">pa</span><span class="o">.</span><span class="n">large_string</span><span class="p">()),</span>  <span class="c1"># one record, as the JSON the source sent</span>
+    <span class="p">]</span>
+<span class="p">)</span>
+</code></pre></div>
+<p>A row in one of these tables looks like this:</p>
+<div class="highlight"><pre><span></span><code>load_day     2026-12-28
+ingested_at  2026-12-30 01:22:49+00:00
+payload      {&quot;publishTime&quot;:&quot;2026-12-28T00:30:00Z&quot;,&quot;startTime&quot;:&quot;2026-12-28T00:00:00Z&quot;,
+              &quot;date&quot;:&quot;2026-12-28&quot;,&quot;period&quot;:1,&quot;value&quot;:22041}
+</code></pre></div>
+<p>Nothing is parsed, renamed, filtered or de-duplicated at this stage, which means the ingestion job for a source can be very short, since all it has to do is call the API for a given day and save whatever comes back:</p>
+<div class="highlight"><span class="filename">Python</span><pre><span></span><code><span class="k">def</span> <span class="nf">ingest_readings</span><span class="p">(</span><span class="n">day</span><span class="p">:</span> <span class="n">date</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+    <span class="n">records</span> <span class="o">=</span> <span class="n">client</span><span class="o">.</span><span class="n">fetch_readings</span><span class="p">(</span><span class="n">day</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">save_bronze</span><span class="p">(</span><span class="s2">&quot;readings&quot;</span><span class="p">,</span> <span class="n">records</span><span class="p">,</span> <span class="n">day</span><span class="p">)</span>
+</code></pre></div>
+<p>This arrangement has several benefits. Ingestion becomes very unlikely to fail because of the content of the data: it will still fail if the API is down, but it will not fail because a field has changed its type. Everything above bronze can be rebuilt without calling the source again, which matters more than it might sound, because APIs impose rate limits and not all of them keep their history indefinitely. And adding a new source is easy, because bronze has no schema that needs to be designed for it.</p>
+<p>One reasonable objection is that keeping JSON in a string column gives up much of what Parquet is good at, since the payload column has no useful statistics and does not benefit from column pruning. That is true, and it is the price of this design, but bronze is only ever read by the silver build, one day at a time, so it does not need to be fast. (Iceberg's newer <code>variant</code> type is designed for exactly this kind of column and will be the natural choice once all the engines you use support it.)</p>
+<p>Bronze does not have to be JSON, either. If a source hands you CSV files or database rows then those are what you should keep, because the principle is to store what arrived in the form closest to how it arrived, together with a record of when you received it.</p>
+<h2 id="silver">Silver</h2>
+<p>Silver contains <strong>one table for each bronze table, holding the same records after they have been typed and cleaned</strong>. There are no joins, no aggregations and no derived values, so if you were to put a silver row next to its bronze payload you would see the same facts in both.</p>
+<p>A silver model is short. The one below is written for dbt, which the next post covers, but for the moment it can be read as SQL with a couple of helper macros:</p>
+<div class="highlight"><span class="filename">SQL</span><pre><span></span><code><span class="k">WITH</span><span class="w"> </span><span class="n">typed</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="p">(</span>
+<span class="w">    </span><span class="k">SELECT</span>
+<span class="w">        </span><span class="err">{{</span><span class="w"> </span><span class="n">field</span><span class="p">(</span><span class="s1">&#39;date&#39;</span><span class="p">,</span><span class="w"> </span><span class="s1">&#39;date&#39;</span><span class="p">)</span><span class="w"> </span><span class="err">}}</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">reading_date</span><span class="p">,</span>
+<span class="w">        </span><span class="err">{{</span><span class="w"> </span><span class="n">field</span><span class="p">(</span><span class="s1">&#39;period&#39;</span><span class="p">,</span><span class="w"> </span><span class="s1">&#39;bigint&#39;</span><span class="p">)</span><span class="w"> </span><span class="err">}}</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="k">period</span><span class="p">,</span>
+<span class="w">        </span><span class="err">{{</span><span class="w"> </span><span class="n">field</span><span class="p">(</span><span class="s1">&#39;startTime&#39;</span><span class="p">,</span><span class="w"> </span><span class="s1">&#39;timestamptz&#39;</span><span class="p">)</span><span class="w"> </span><span class="err">}}</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">start_time</span><span class="p">,</span>
+<span class="w">        </span><span class="err">{{</span><span class="w"> </span><span class="n">field</span><span class="p">(</span><span class="s1">&#39;publishTime&#39;</span><span class="p">,</span><span class="w"> </span><span class="s1">&#39;timestamptz&#39;</span><span class="p">)</span><span class="w"> </span><span class="err">}}</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">publish_time</span><span class="p">,</span>
+<span class="w">        </span><span class="err">{{</span><span class="w"> </span><span class="n">field</span><span class="p">(</span><span class="s1">&#39;value&#39;</span><span class="p">,</span><span class="w"> </span><span class="s1">&#39;bigint&#39;</span><span class="p">)</span><span class="w"> </span><span class="err">}}</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">value</span>
+<span class="w">    </span><span class="k">FROM</span><span class="w"> </span><span class="err">{{</span><span class="w"> </span><span class="n">landed</span><span class="p">(</span><span class="s1">&#39;readings&#39;</span><span class="p">)</span><span class="w"> </span><span class="err">}}</span>
+<span class="p">)</span>
+
+<span class="k">SELECT</span><span class="w"> </span><span class="k">DISTINCT</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="k">FROM</span><span class="w"> </span><span class="n">typed</span>
+<span class="k">WHERE</span><span class="w"> </span><span class="n">reading_date</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">{{</span><span class="w"> </span><span class="k">day</span><span class="p">()</span><span class="w"> </span><span class="err">}}</span>
+</code></pre></div>
+<p>The <code>field</code> macro pulls one key out of the JSON and casts it to a type:</p>
+<div class="highlight"><span class="filename">SQL</span><pre><span></span><code><span class="err">{</span><span class="o">%</span><span class="w"> </span><span class="n">macro</span><span class="w"> </span><span class="n">field</span><span class="p">(</span><span class="n">name</span><span class="p">,</span><span class="w"> </span><span class="k">type</span><span class="o">=</span><span class="s1">&#39;varchar&#39;</span><span class="p">)</span><span class="w"> </span><span class="o">-%</span><span class="err">}</span>
+<span class="w">    </span><span class="k">cast</span><span class="p">(</span><span class="n">json_extract_string</span><span class="p">(</span><span class="n">payload</span><span class="p">,</span><span class="w"> </span><span class="s1">&#39;$.{{ name }}&#39;</span><span class="p">)</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="err">{{</span><span class="w"> </span><span class="k">type</span><span class="w"> </span><span class="err">}}</span><span class="p">)</span>
+<span class="err">{</span><span class="o">%-</span><span class="w"> </span><span class="n">endmacro</span><span class="w"> </span><span class="o">%</span><span class="err">}</span>
+</code></pre></div>
+<p>The <code>landed</code> macro selects the payloads that were loaded for the day being built. The last two lines of the model are the cleaning step, and they are there because of how APIs behave in practice, which is that a request for one day can come back with rows from the neighbouring day and with the same row more than once. The table below shows the row counts for one day of three real sources:</p>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th style="text-align: right;">Rows in bronze</th>
+<th style="text-align: right;">Rows in silver</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A half-hourly series</td>
+<td style="text-align: right;">48</td>
+<td style="text-align: right;">48</td>
+</tr>
+<tr>
+<td>A price feed</td>
+<td style="text-align: right;">98</td>
+<td style="text-align: right;">96</td>
+</tr>
+<tr>
+<td>A 15-second series</td>
+<td style="text-align: right;">5,761</td>
+<td style="text-align: right;">5,760</td>
+</tr>
+</tbody>
+</table>
+<p>The 15-second series returns one reading too many, which turns out to be the first reading of the following day, and the price feed returns two extra rows. Silver drops them, and because bronze has kept them I can go back and look at exactly what was dropped whenever I have doubts about the rule.</p>
+<p>Silver is also the layer in which nested structure is unpacked. One of the sources returns a single record for each location and day, with 24 hourly values held in arrays, so its bronze table contains 644 records while its silver table contains 15,456 rows, one for each location and hour.</p>
+<p>What silver deliberately avoids is anything that a reader could disagree with. Grouping categories together, averaging a fine-grained series into coarser buckets and choosing one of two providers are all matters of opinion, and opinions belong in gold.</p>
+<h2 id="gold">Gold</h2>
+<p>Gold contains <strong>the tables that people actually read</strong>, which are silver tables that have been joined, aggregated and enriched so that they suit a particular use. Examples would be a table with one row per half hour that combines every source, a wide table of features for training a model, or a daily summary.</p>
+<p>Two techniques come up in nearly every gold model, and the first of them is the <strong>spine</strong>. Suppose a table is meant to have one row per half hour and is built by joining four sources. If one of those sources is missing its value for 14:30, an inner join will drop that row altogether, and a chart drawn from the table will show a straight line across the gap with nothing to indicate that anything is missing. The way to avoid this is to generate the rows you expect to have first, and then left-join everything else onto them:</p>
+<div class="highlight"><span class="filename">SQL</span><pre><span></span><code><span class="c1">-- Every period of the day, so a period missing from a source is a null, not a</span>
+<span class="c1">-- missing row.</span>
+<span class="n">periods</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="p">(</span>
+<span class="w">    </span><span class="k">SELECT</span>
+<span class="w">        </span><span class="err">{{</span><span class="w"> </span><span class="k">day</span><span class="p">()</span><span class="w"> </span><span class="err">}}</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">reading_date</span><span class="p">,</span>
+<span class="w">        </span><span class="k">cast</span><span class="p">(</span><span class="n">generated_number</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="nb">bigint</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="k">period</span><span class="p">,</span>
+<span class="w">        </span><span class="err">{{</span><span class="w"> </span><span class="n">period_start</span><span class="p">(</span><span class="s1">&#39;generated_number&#39;</span><span class="p">)</span><span class="w"> </span><span class="err">}}</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">period_start</span>
+<span class="w">    </span><span class="k">FROM</span><span class="w"> </span><span class="p">(</span><span class="err">{{</span><span class="w"> </span><span class="n">dbt</span><span class="p">.</span><span class="n">generate_series</span><span class="p">(</span><span class="mi">50</span><span class="p">)</span><span class="w"> </span><span class="err">}}</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">numbers</span>
+<span class="w">    </span><span class="k">WHERE</span><span class="w"> </span><span class="n">generated_number</span><span class="w"> </span><span class="o">&lt;=</span><span class="w"> </span><span class="err">{{</span><span class="w"> </span><span class="n">periods_in_day</span><span class="p">()</span><span class="w"> </span><span class="err">}}</span>
+<span class="p">)</span>
+
+<span class="k">SELECT</span><span class="w"> </span><span class="p">...</span>
+<span class="k">FROM</span><span class="w"> </span><span class="n">periods</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">p</span>
+<span class="k">LEFT</span><span class="w"> </span><span class="k">JOIN</span><span class="w"> </span><span class="n">readings</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="k">ON</span><span class="w"> </span><span class="n">r</span><span class="p">.</span><span class="k">period</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">p</span><span class="p">.</span><span class="k">period</span>
+<span class="k">LEFT</span><span class="w"> </span><span class="k">JOIN</span><span class="w"> </span><span class="n">prices</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">m</span><span class="w"> </span><span class="k">ON</span><span class="w"> </span><span class="n">m</span><span class="p">.</span><span class="k">period</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">p</span><span class="p">.</span><span class="k">period</span>
+<span class="k">LEFT</span><span class="w"> </span><span class="k">JOIN</span><span class="w"> </span><span class="n">sensors</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">f</span><span class="w"> </span><span class="k">ON</span><span class="w"> </span><span class="n">f</span><span class="p">.</span><span class="k">period</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">p</span><span class="p">.</span><span class="k">period</span>
+</code></pre></div>
+<p>With the spine in place the row exists and its value is null, which is an accurate description of what happened.</p>
+<p>The second technique is to make <strong>choices that are written down</strong>. In my data there are two providers that each report a price for every half hour, and gold produces a single price from them by weighting each one by its volume:</p>
+<div class="highlight"><span class="filename">SQL</span><pre><span></span><code><span class="c1">-- Two providers report; weight by traded volume and ignore one that traded nothing.</span>
+<span class="k">SELECT</span>
+<span class="w">    </span><span class="k">period</span><span class="p">,</span>
+<span class="w">    </span><span class="k">sum</span><span class="p">(</span><span class="n">price</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">volume</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="k">nullif</span><span class="p">(</span><span class="k">sum</span><span class="p">(</span><span class="n">volume</span><span class="p">),</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">price</span>
+<span class="k">FROM</span><span class="w"> </span><span class="n">prices</span>
+<span class="k">GROUP</span><span class="w"> </span><span class="k">BY</span><span class="w"> </span><span class="k">period</span>
+</code></pre></div>
+<p>Somebody else could reasonably make a different choice here. Because the choice is made in gold, silver still holds both providers' figures untouched, and the decision can be revisited later without loading anything again.</p>
+<p>For readers who know Kimball's work, it is worth noting that gold tables in a lake tend to be wide and flat, as opposed to being arranged as a star schema of facts and dimensions. Star schemas save space and make it cheap to update a dimension, but columnar storage makes both of those advantages less important, because a repeated value costs almost nothing to store (as the 49-byte column in <a href="../02-parquet/">post 02</a> showed) and a query only reads the columns it asks for. Dimension tables are still worth having when an attribute changes over time and you need to keep its history, but otherwise a flat table is usually fine.</p>
+<h2 id="replace-dont-append">Replace, don't append</h2>
+<p>Every table in every layer is built <strong>one day at a time, by replacing that day</strong>. In bronze this means overwriting the rows whose <code>load_day</code> matches the day, using the Iceberg overwrite described in <a href="../03-iceberg/#what-you-get">post 03</a>, and in silver and gold it means deleting the day's rows and inserting the new ones within a single transaction.</p>
+<p>Building tables this way makes every step <strong>idempotent</strong>, which means that running a step twice leaves the same result as running it once. I think this is the most useful single property that a batch pipeline can have, because it reduces every kind of failure to the same remedy. If a task dies halfway through, or if you are not sure whether last night's load finished, or if the source has revised a day, the answer in each case is to run the step again. The same is true when backfilling a year of history, where each day can be run in any order and as many times as necessary.</p>
+<p>The alternative is to append new rows and de-duplicate them later, which works until the first time something is retried, after which every count is slightly too high and it is difficult to tell by how much.</p>
+<p>A day is not the only possible unit, since hourly pipelines replace an hour at a time and some pipelines replace a month. What matters is that the unit is fixed, that every build states which unit it is for, and that a build touches nothing outside that unit.</p>
+<h2 id="what-is-a-day">What is a day?</h2>
+<p>Replacing data by day requires a precise definition of what "a day" is, and this is the place where pipelines most often go wrong.</p>
+<p>Most businesses report by local day. A shop's Tuesday, a trading day and a billing day all run from midnight to midnight in some particular time zone, and that zone usually observes daylight saving. As a result, a local day is not the same as a UTC day for half of the year, and on two days a year it is not 24 hours long. A table with one row per half hour therefore has 48 rows on most days, 46 on one day and 50 on another.</p>
+<p>The best defence I know of is to define local midnight in exactly one place and to build everything else on top of that definition. In my models it is a single macro:</p>
+<div class="highlight"><span class="filename">SQL</span><pre><span></span><code><span class="err">{</span><span class="o">%</span><span class="w"> </span><span class="n">macro</span><span class="w"> </span><span class="n">local_midnight</span><span class="p">(</span><span class="nb">date</span><span class="p">)</span><span class="w"> </span><span class="o">-%</span><span class="err">}</span>
+<span class="w">    </span><span class="p">(</span><span class="k">cast</span><span class="p">(</span><span class="err">{{</span><span class="w"> </span><span class="nb">date</span><span class="w"> </span><span class="err">}}</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="k">timestamp</span><span class="p">)</span><span class="w"> </span><span class="k">at</span><span class="w"> </span><span class="k">time</span><span class="w"> </span><span class="k">zone</span><span class="w"> </span><span class="s1">&#39;Europe/London&#39;</span><span class="p">)</span>
+<span class="err">{</span><span class="o">%-</span><span class="w"> </span><span class="n">endmacro</span><span class="w"> </span><span class="o">%</span><span class="err">}</span>
+</code></pre></div>
+<p>The start of the day, the end of the day, the test for whether a timestamp falls within the day and the number of periods the day contains are all derived from that macro, and no model compares a timestamp to a date directly. The spine shown earlier calls <code>periods_in_day()</code> to find out how many rows to generate, and receives 46, 48 or 50 depending on the day.</p>
+<p>It also helps to store every instant in UTC, and to convert to local time only when deciding which day something belongs to or when displaying it to a person.</p>
+<h2 id="late-and-revised-data">Late and revised data</h2>
+<p>The phrase "load yesterday's data" conceals two separate questions, which are when yesterday's data becomes available and when it becomes final.</p>
+<p>For most real sources, the answer to the first is that it depends on the feed, and the answer to the second is later than you would expect. Among the feeds I load, most are published by the following morning, but one arrives more than a week after the day it describes, and nearly all of them can be revised afterwards as measurements are corrected.</p>
+<p>The combination of layers and replacement by day copes with this without any special cases. Each source has its own lag, so the loader for the slow feed runs every day and fetches the day from 14 days earlier. A gold table that uses the slow feed is built twice for every day, once on the following morning from whatever is available and again two weeks later when the rest arrives, with the second build replacing the first. And a revision is treated as just another load of the same day, in which bronze is overwritten and silver and gold are rebuilt for that day, so that nothing downstream needs to know that a revision took place.</p>
+<p>How that second build gets triggered is the orchestrator's responsibility, and it is covered in <a href="../06-orchestration/">post 06</a>.</p>
+<h2 id="what-it-costs">What it costs</h2>
+<p>Having three layers is not free, and there are three costs worth knowing about.</p>
+<p>The first is <strong>storage</strong>, because the same data exists three times and one of those copies is JSON. At a small scale this is negligible, but at a large scale it becomes a noticeable part of the bill, and people often control it by setting a retention period on bronze (keeping 90 days, for example). Doing so gives up the ability to rebuild older data from bronze, so it is a decision to make carefully.</p>
+<p>The second is <strong>latency</strong>, because data has to pass through two builds before anyone sees it. For a daily batch that delay is irrelevant, but if you need data within seconds of it being produced then the medallion layout is the wrong shape for the problem, and a streaming design would suit it better.</p>
+<p>The third is <strong>silent nulls</strong>, which is the subtlest of the three. In my first design, a renamed field caused the parser to fail loudly. In the current design, calling <code>json_extract_string(payload, '$.period')</code> on a payload that no longer contains that key returns null, the cast succeeds, and silver fills up with nulls without anything failing. Keeping bronze raw moves the problem of format changes from ingestion to silver, which is where I would prefer it to be, but that is only acceptable if something is watching for it. For that reason, every silver column that matters has a check which fails when all of its values are null, and <a href="../08-testing/">post 08</a> describes those checks.</p>
+<p>To summarise, bronze holds what the source sent without any changes and uses one schema for every source, silver holds the same records after typing and de-duplication without adding any opinions, and gold holds the tables that people read, which is where all the opinions go. Each table is built one day at a time by replacing that day, so that every failure has the same remedy, and "a day" is defined in a single place with all instants kept in UTC.</p>
+<p>The next post covers the tools that build silver and gold, which are <a href="../05-dbt-and-duckdb/">dbt and DuckDB</a>.</p>
+<hr>
+<p>&larr; <a href="/posts/10-data-engineering/03-iceberg/">03 - Tables and catalogs: Iceberg</a> | <a href="/posts/10-data-engineering/05-dbt-and-duckdb/">05 - Transformation: dbt on DuckDB</a> &rarr;</p>
+</main>
+<hr>
+<footer><a href="https://github.com/jfgrea27">github</a> | <a href="https://www.linkedin.com/in/james-rea/">linkedin</a> | <a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a></footer>
+</body>
+</html>

@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>09 - Running it</title>
+<link rel="icon" href="/favicon/favicon.ico">
+<link rel="stylesheet" href="/style.css?v=5">
+
+</head>
+<body>
+<nav><a href="/">home</a> | <a href="/posts/">posts</a> | <a href="/til/">til</a> | <a href="/journey/">journey</a> | <a href="/about/">about</a></nav>
+<hr>
+<main>
+<p><a href="/posts/10-data-engineering/">&larr; Data engineering in 2026</a></p>
+<h1>09 - Running it</h1>
+<p><small>2026-12-30</small></p>
+<p>The thesis of this series is that the modern data stack fits on a laptop, and this post provides the evidence for it by describing what actually has to be running, at three different sizes.</p>
+<p>I should say at the outset that this is the least finished part of my own setup, and the final section lists what is missing from it.</p>
+<table>
+<thead>
+<tr>
+<th>Section</th>
+<th>You'll learn</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#what-has-to-run">What has to run</a></td>
+<td>Five services, and what holds state</td>
+</tr>
+<tr>
+<td><a href="#on-a-laptop">On a laptop</a></td>
+<td>Docker Compose</td>
+</tr>
+<tr>
+<td><a href="#on-a-small-cluster">On a small cluster</a></td>
+<td>Kubernetes on Raspberry Pis, with GitOps</td>
+</tr>
+<tr>
+<td><a href="#things-that-bit">Things that bit</a></td>
+<td>Images, probes, logs, secrets</td>
+</tr>
+<tr>
+<td><a href="#in-the-cloud">In the cloud</a></td>
+<td>The managed equivalent of each piece</td>
+</tr>
+<tr>
+<td><a href="#what-is-missing">What is missing</a></td>
+<td>Backups, monitoring, auth, maintenance</td>
+</tr>
+</tbody>
+</table>
+<h2 id="what-has-to-run">What has to run</h2>
+<p>If you set the product names aside, a lakehouse consists of five things:</p>
+<table>
+<thead>
+<tr>
+<th>Service</th>
+<th>Job</th>
+<th>Holds state?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Object store</strong></td>
+<td>Keeps the files</td>
+<td>Yes. All the data.</td>
+</tr>
+<tr>
+<td><strong>Catalog</strong></td>
+<td>Knows which files are each table</td>
+<td>Yes, in a database. Small and critical.</td>
+</tr>
+<tr>
+<td><strong>Orchestrator</strong></td>
+<td>Runs the jobs</td>
+<td>Yes, in a database. Run history.</td>
+</tr>
+<tr>
+<td><strong>Serving database</strong></td>
+<td>Answers the application</td>
+<td>Yes, but rebuildable from the lake</td>
+</tr>
+<tr>
+<td><strong>A database for the above</strong></td>
+<td>Postgres for the catalog and the orchestrator</td>
+<td>Yes</td>
+</tr>
+</tbody>
+</table>
+<p>It is worth noticing what does not appear in that table, which is a query engine. There is no warehouse and no cluster of workers, because DuckDB runs inside the orchestrator's tasks and disappears when they finish. That absence is the main difference from a traditional setup, in which the engine is the largest and most expensive thing you have to operate.</p>
+<p>The table also indicates what needs protecting. The object store and the catalog's database are, between them, the system. If you lose the orchestrator's history you lose some logs, but if you lose the catalog's database you are left with a bucket full of Parquet files and no record of which of them are current.</p>
+<h2 id="on-a-laptop">On a laptop</h2>
+<p>For development, the whole stack is defined in a single Compose file:</p>
+<div class="highlight"><span class="filename">YAML</span><pre><span></span><code><span class="nt">services</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">s3</span><span class="p">:</span><span class="w">              </span><span class="c1"># S3-compatible object store</span>
+<span class="w">  </span><span class="nt">create-bucket</span><span class="p">:</span><span class="w">   </span><span class="c1"># one-shot: makes the bucket</span>
+<span class="w">  </span><span class="nt">lk-db</span><span class="p">:</span><span class="w">           </span><span class="c1"># Postgres for the catalog</span>
+<span class="w">  </span><span class="nt">lk-migrate</span><span class="p">:</span><span class="w">      </span><span class="c1"># one-shot: catalog schema</span>
+<span class="w">  </span><span class="nt">lakekeeper</span><span class="p">:</span><span class="w">      </span><span class="c1"># the Iceberg REST catalog</span>
+<span class="w">  </span><span class="nt">serving-db</span><span class="p">:</span><span class="w">      </span><span class="c1"># Postgres the dashboard reads</span>
+</code></pre></div>
+<p>This gives four long-running containers, two of which are Postgres, and a short script then bootstraps the catalog and registers a warehouse that points at the bucket.</p>
+<p>You may notice that there is no orchestrator in that list. When working locally I call the ingest and build functions directly, or run the backfill command. This is where keeping the DAG files thin, as recommended in <a href="../06-orchestration/#keep-the-orchestrator-thin">post 06</a>, pays off, because the pipeline does not need Airflow in order to run and so local development does not need Airflow either.</p>
+<p>Every piece of configuration that differs between environments is an environment variable, including the S3 endpoint and keys, the catalog URL and the serving database URL, and the code itself is the same everywhere.</p>
+<h2 id="on-a-small-cluster">On a small cluster</h2>
+<p>My "production" environment is a k3s cluster running on a few Raspberry Pis, consisting of a control node, a storage node with an SSD, and workers with 2 GB of memory each. It is a deliberately harsh environment, on the reasoning that if the stack runs there it will run anywhere.</p>
+<p>This is what runs on it:</p>
+<table>
+<thead>
+<tr>
+<th>Service</th>
+<th>What I use</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Object store</td>
+<td><a href="https://garagehq.deuxfleurs.fr/">Garage</a></td>
+<td>S3-compatible, written in Rust, built for small self-hosted clusters. One node.</td>
+</tr>
+<tr>
+<td>Catalog</td>
+<td>Lakekeeper</td>
+<td>One replica. 64 MB memory request.</td>
+</tr>
+<tr>
+<td>Database</td>
+<td>Postgres</td>
+<td>One instance, with a database each for the catalog, Airflow and serving</td>
+</tr>
+<tr>
+<td>Orchestrator</td>
+<td>Airflow 3</td>
+<td>KubernetesExecutor: each task is its own short-lived pod</td>
+</tr>
+<tr>
+<td>Deployment</td>
+<td>ArgoCD</td>
+<td>Everything above is installed from git</td>
+</tr>
+</tbody>
+</table>
+<h3 id="gitops">GitOps</h3>
+<p>Nothing on the cluster is installed by hand. The repository contains a directory for each application, and each directory holds an ArgoCD <code>Application</code> (which specifies the Helm chart and its version) together with a values file. A single root application points ArgoCD at that set of directories:</p>
+<div class="highlight"><span class="filename">YAML</span><pre><span></span><code><span class="c1"># The app of apps: ArgoCD creates an Application from every infra/apps/&lt;name&gt;/application.yaml.</span>
+<span class="nt">spec</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">source</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">infra/apps</span>
+<span class="w">    </span><span class="nt">directory</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">recurse</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">      </span><span class="nt">include</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;*/application.yaml&quot;</span>
+<span class="w">  </span><span class="nt">syncPolicy</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">automated</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">prune</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">      </span><span class="nt">selfHeal</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</code></pre></div>
+<p>After a one-time bootstrap, the cluster follows whatever is in git. Adding a service means adding a directory, and changing a memory limit means making a commit. If somebody edits the cluster by hand, the <code>selfHeal</code> setting puts it back the way git says it should be.</p>
+<p>Deploying new pipeline code works in the same way. CI builds an image containing Airflow, the pipeline packages and the DAG files, and tags it with the commit hash, so that deploying consists of changing one line:</p>
+<div class="highlight"><span class="filename">YAML</span><pre><span></span><code><span class="nt">images</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">airflow</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">repository</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ghcr.io/.../airflow</span>
+<span class="w">    </span><span class="c1"># A commit on the main branch that CI has published.</span>
+<span class="w">    </span><span class="nt">tag</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">sha-f3a70e9a1c5c300241f86ee96070aeca475c11c3</span>
+</code></pre></div>
+<p>This is slightly manual, and for a data pipeline I think that is a good thing, because the version that is running is written down in git and rolling back is a <code>git revert</code>.</p>
+<h3 id="one-pod-per-task">One pod per task</h3>
+<p>With the KubernetesExecutor, Airflow starts a fresh pod for every task and deletes it once the task has finished. On a small cluster this has a useful consequence, which is that when nothing is scheduled the pipeline uses no worker memory at all. The scheduler and the API server sit on the control node, and the workers remain idle until 03:00.</p>
+<p>Parallelism is capped at two tasks, which works out at about one per worker, and each task pod is given a memory limit of 768 MB, which is the budget DuckDB has for building a day of data.</p>
+<p>That figure is worth dwelling on for a moment, because it means that a transformation run which reads from object storage and commits Iceberg tables is budgeted at under 1 GB of memory on a Raspberry Pi, whereas ten years ago the same workload might well have been assigned to a Hadoop cluster.</p>
+<h2 id="things-that-bit">Things that bit</h2>
+<p>The first problem was <strong>the Airflow image</strong>. The official image with every provider included is about 2.5 GB. The slim image with the four providers that I need is much smaller, but using it means that Airflow and dbt have to be installed into a single Python environment, and they disagree about some of the dependencies they share. My fix was to resolve everything in a single <code>pip install</code> with constraints taken from both sides, and to run <code>pip check</code> afterwards so that the build fails if the result is inconsistent. The build also imports every DAG file, on the principle that a DAG which fails to import should break the build and should not appear as a missing DAG in the web interface the following morning.</p>
+<p>The second was <strong>health probes on slow hardware</strong>. Airflow's health checks work by starting the Airflow command line, and on a Pi that takes longer than the 20-second timeout which the Helm chart uses by default. Kubernetes saw the timeout, concluded that the scheduler was dead and restarted it, and did so repeatedly even though the scheduler was perfectly healthy. Similarly, the API server takes over 80 seconds to start, while the chart allows 60. Both needed longer timeouts, and the general lesson is that default values are tuned for the hardware that the chart's authors happen to have.</p>
+<p>The third was <strong>task logs</strong>. A task's pod is deleted when the task finishes, and its logs are deleted along with it, so the logs have to be written to the object store, from which the web interface reads them back. Without this, every failed task is a mystery. It is easy to overlook, because everything appears to work until the first time you actually need to read a log.</p>
+<p>The fourth was <strong>secrets</strong>. GitOps wants everything to be in git, and secrets cannot be. I generate them once using a bootstrap script, which creates random passwords and keys inside the cluster and never writes them anywhere else, and the Helm values then refer to them by name. Several charts attempt to generate their own secrets using a Helm <code>lookup</code>, which ArgoCD is unable to run, so each of those charts has to be pointed at a secret that already exists. A proper setup would use Sealed Secrets or an external secrets manager, but for one person a script was sufficient.</p>
+<p>The fifth was <strong>the order of bootstrapping</strong>. Airflow needs its database, which needs Postgres, which in turn needs a volume. ArgoCD applies everything at once and retries whatever fails, and that mostly works, provided that the retry limits are raised and a few jobs are moved from Helm hooks to ArgoCD sync hooks. The creation of buckets, keys, databases and roles is done by small idempotent jobs that run after every sync and leave alone anything that already exists. This is the lesson of <a href="../04-medallion-layers/#replace-dont-append">post 04</a> applied to infrastructure, because once every step is safe to repeat, problems of ordering turn into retries.</p>
+<h2 id="in-the-cloud">In the cloud</h2>
+<p>Nobody would run this on Raspberry Pis for a business. This is the same architecture with each piece replaced by a managed service:</p>
+<table>
+<thead>
+<tr>
+<th>Piece</th>
+<th>Self-hosted</th>
+<th>Managed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Object store</td>
+<td>Garage, MinIO</td>
+<td>S3, GCS, Azure Blob</td>
+</tr>
+<tr>
+<td>Catalog</td>
+<td>Lakekeeper, Polaris, Nessie</td>
+<td>AWS Glue, S3 Tables, Snowflake Open Catalog, Unity Catalog</td>
+</tr>
+<tr>
+<td>Engine</td>
+<td>DuckDB in a task</td>
+<td>The same. Or MotherDuck, Athena, Snowflake, Databricks reading the same tables.</td>
+</tr>
+<tr>
+<td>Orchestrator</td>
+<td>Airflow, Dagster</td>
+<td>MWAA, Cloud Composer, Astronomer, Dagster+</td>
+</tr>
+<tr>
+<td>Serving database</td>
+<td>Postgres</td>
+<td>RDS, Cloud SQL, Neon</td>
+</tr>
+<tr>
+<td>Table maintenance</td>
+<td>A job you write</td>
+<td>S3 Tables and the big platforms do it for you</td>
+</tr>
+</tbody>
+</table>
+<p>The pipeline code does not change between the two columns, because it reads an S3 endpoint and a catalog URL from the environment. This is the practical benefit of the open formats discussed in <a href="../01-where-we-are/">post 01</a>, in that moving from a cupboard at home to AWS is a matter of configuration.</p>
+<p>If I were doing this for a company, I would make the choices in roughly the following order. I would always use a managed object store, because I do not think anybody should be running their own storage for data that matters. I would use a managed catalog, because the catalog is small and critical and is where access control lives. I would use a managed orchestrator unless there was already a platform team in place to run one. For the engine, I would keep DuckDB inside tasks for as long as it coped, since it costs nothing when idle, and bring in something larger for whichever tables outgrew it.</p>
+<p>What this leaves you running yourself is very little, and that is the change this series has been describing, because ten years ago the equivalent would have been a warehouse contract or a team of people looking after Hadoop.</p>
+<h2 id="what-is-missing">What is missing</h2>
+<p>The following are the things that stand between my setup and something I would be willing to call production.</p>
+<ul>
+<li><strong>Backups.</strong> The object store is a single node with a single disk, and the catalog's Postgres is a single instance, so a failure of either would lose everything. At a minimum, the bucket should be replicated and a <code>pg_dump</code> of the catalog database should be taken and kept somewhere else.</li>
+<li><strong>Monitoring and alerting.</strong> A failed task turns red in the Airflow interface and nobody is told about it, and metrics are switched off. This is the first thing a real deployment needs, ahead of everything else on this list.</li>
+<li><strong>Authentication on the catalog.</strong> It accepts any request that comes from inside the cluster. That is tolerable on a private network, and it is the reason the dashboard was kept away from it in <a href="../07-serving/">post 07</a>.</li>
+<li><strong>Table maintenance.</strong> There is no compaction and no snapshot expiry, and <a href="../03-iceberg/#what-57-commits-did-to-a-table">post 03</a> showed where that leads.</li>
+<li><strong>Separate environments.</strong> There is a local environment and there is the cluster, with no staging in between, so a bad model goes straight to the real tables, although Iceberg's snapshots do at least make that reversible.</li>
+<li><strong>Upgrades.</strong> Every version is pinned, which is correct, but nothing reminds me to move them forward.</li>
+</ul>
+<p>None of these is difficult, and together they are what "running it" really consists of. Drawing the architecture diagram takes an afternoon, whereas backups, alerts and upgrades take up the rest of the year.</p>
+<p>To summarise, a lakehouse consists of an object store, a catalog, an orchestrator and one or two databases, with no query engine to operate. The same code runs on a laptop, on a cluster of Raspberry Pis and in a cloud account, with only the environment variables changing between them. GitOps suits a pipeline well because the version that is running is a line in git, and infrastructure steps benefit from being idempotent in the same way that pipeline steps do. The unglamorous work of backups, alerting and maintenance makes up most of the job, and it is the part that a demonstration tends to skip.</p>
+<p>That brings the series to an end, and the <a href="../">index</a> has a summary of the main ideas.</p>
+<hr>
+<p>&larr; <a href="/posts/10-data-engineering/08-testing/">08 - Testing and data quality</a> | <a href="/posts/09-down-the-osi-stack/">Down the OSI stack: one request to example.com</a> &rarr;</p>
+</main>
+<hr>
+<footer><a href="https://github.com/jfgrea27">github</a> | <a href="https://www.linkedin.com/in/james-rea/">linkedin</a> | <a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a></footer>
+</body>
+</html>

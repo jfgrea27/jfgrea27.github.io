@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>05 - Transformation: dbt on DuckDB</title>
+<link rel="icon" href="/favicon/favicon.ico">
+<link rel="stylesheet" href="/style.css?v=5">
+
+</head>
+<body>
+<nav><a href="/">home</a> | <a href="/posts/">posts</a> | <a href="/til/">til</a> | <a href="/journey/">journey</a> | <a href="/about/">about</a></nav>
+<hr>
+<main>
+<p><a href="/posts/10-data-engineering/">&larr; Data engineering in 2026</a></p>
+<h1>05 - Transformation: dbt on DuckDB</h1>
+<p><small>2026-12-30</small></p>
+<p>The silver and gold tables described in the <a href="../04-medallion-layers/">last post</a> are built by two tools that are often mentioned in the same breath but do entirely different jobs. <strong>DuckDB</strong> is the engine, which is to say the thing that executes SQL. <strong>dbt</strong> is the build tool, which decides which SQL should be run and in what order, and then checks the result.</p>
+<p>It helps to keep in mind that dbt never touches any data itself, because all it does is generate SQL and hand it to an engine. Once that distinction is clear, both tools become easier to understand.</p>
+<table>
+<thead>
+<tr>
+<th>Section</th>
+<th>You'll learn</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#duckdb">DuckDB</a></td>
+<td>An analytical database as a library</td>
+</tr>
+<tr>
+<td><a href="#why-not-spark">Why not Spark</a></td>
+<td>The single-node argument</td>
+</tr>
+<tr>
+<td><a href="#dbt">dbt</a></td>
+<td>Models, <code>ref</code>, materialisations, tests</td>
+</tr>
+<tr>
+<td><a href="#wiring-them-to-the-lake">Wiring them to the lake</a></td>
+<td><code>profiles.yml</code>: one in-memory DuckDB, two things attached</td>
+</tr>
+<tr>
+<td><a href="#replacing-a-day">Replacing a day</a></td>
+<td><code>delete+insert</code>, and a variable for the day</td>
+</tr>
+<tr>
+<td><a href="#a-run">A run</a></td>
+<td>What <code>dbt build</code> prints, and where the time goes</td>
+</tr>
+<tr>
+<td><a href="#calling-dbt-from-python">Calling dbt from Python</a></td>
+<td>One function for the orchestrator</td>
+</tr>
+<tr>
+<td><a href="#rough-edges">Rough edges</a></td>
+<td>What does not work yet</td>
+</tr>
+<tr>
+<td><a href="#alternatives">Alternatives</a></td>
+<td>SQLMesh, plain Python, Spark</td>
+</tr>
+</tbody>
+</table>
+<h2 id="duckdb">DuckDB</h2>
+<p>DuckDB is an analytical SQL database that runs <strong>inside your own process</strong>, so there is no server to start and nothing to connect to. In Python, using it is a matter of importing a module:</p>
+<div class="highlight"><span class="filename">Python</span><pre><span></span><code><span class="kn">import</span> <span class="nn">duckdb</span>
+
+<span class="n">duckdb</span><span class="o">.</span><span class="n">sql</span><span class="p">(</span><span class="s2">&quot;SELECT avg(frequency) FROM &#39;freq.parquet&#39;&quot;</span><span class="p">)</span>
+</code></pre></div>
+<p>People often describe it as "SQLite for analytics", which is a fair description of how it is deployed, although internally it is quite different from SQLite: it is a columnar, vectorised engine that uses every available core and spills to disk when a query does not fit in memory.</p>
+<p>There are three properties that make it a good fit for a lake. The first is that it reads the lake's formats directly, with Parquet, CSV and JSON built in and extensions that add S3 (<code>httpfs</code>), Iceberg and Postgres. The second is that it can attach other systems as though they were databases, so that an Iceberg catalog or a Postgres server appears as a schema which you can select from and insert into within the same query. The third is that there is nothing to operate, because it starts in milliseconds inside whatever process is already running, whether that is a notebook, a test or an Airflow task.</p>
+<p>That third property changes how a pipeline is built. With a warehouse or a Spark cluster, compute is a place that you send work to, whereas with DuckDB, compute is a dependency listed in <code>pyproject.toml</code>.</p>
+<h2 id="why-not-spark">Why not Spark</h2>
+<p>Spark is the engine that Iceberg was originally designed around, and it still has the most complete support for the format. For most pipelines, however, it involves far more machinery than the volume of data calls for.</p>
+<p>The largest table in my example pipeline receives a few hundred thousand rows a day, and Spark would spend longer starting its JVM than DuckDB spends on the entire build. A cluster does not offer any advantage until a single machine is no longer able to do the work, and a single machine can do a great deal more than it could ten years ago, to the point where DuckDB will aggregate a billion rows on a laptop.</p>
+<p>The single-node approach does have real limits, and it is worth being clear about them. If one day of one table amounts to terabytes of data, then it will not fit on one machine and a distributed engine is needed. DuckDB is also a single process, so although Iceberg allows several such processes to commit to the same table safely, there is no shared scheduler or cache between them when many writers are active at once. And if a three-hour Spark job loses a node it carries on, whereas if a DuckDB process dies the work has to start again, although when the work is divided into day-sized units this hardly matters.</p>
+<p>Because the data is stored in Iceberg, choosing DuckDB now does not rule out Spark or Trino later, since a different engine can read the same tables tomorrow. I think this is the most practical benefit of the open formats, because it makes the choice of engine a reversible one.</p>
+<h2 id="dbt">dbt</h2>
+<p>dbt's central idea is that <strong>every table is defined by a <code>SELECT</code> statement in a file of its own</strong>.</p>
+<p>You never write <code>CREATE TABLE</code> or <code>INSERT</code> when using dbt. What you write is the query that produces the contents of the table, and dbt wraps that query in whatever DDL is needed. Here is a gold model, <code>models/gold/output_by_category.sql</code>:</p>
+<div class="highlight"><span class="filename">SQL</span><pre><span></span><code><span class="k">WITH</span><span class="w"> </span><span class="k">output</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="p">(</span>
+<span class="w">    </span><span class="k">SELECT</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="k">FROM</span><span class="w"> </span><span class="err">{{</span><span class="w"> </span><span class="k">ref</span><span class="p">(</span><span class="s1">&#39;output&#39;</span><span class="p">)</span><span class="w"> </span><span class="err">}}</span>
+<span class="w">    </span><span class="k">WHERE</span><span class="w"> </span><span class="n">reading_date</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">{{</span><span class="w"> </span><span class="k">day</span><span class="p">()</span><span class="w"> </span><span class="err">}}</span>
+<span class="p">)</span>
+
+<span class="k">SELECT</span>
+<span class="w">    </span><span class="err">{{</span><span class="w"> </span><span class="k">day</span><span class="p">()</span><span class="w"> </span><span class="err">}}</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">reading_date</span><span class="p">,</span>
+<span class="w">    </span><span class="k">period</span><span class="p">,</span>
+<span class="w">    </span><span class="err">{{</span><span class="w"> </span><span class="n">period_start</span><span class="p">()</span><span class="w"> </span><span class="err">}}</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">period_start</span><span class="p">,</span>
+<span class="w">    </span><span class="n">source_type</span><span class="p">,</span>
+<span class="w">    </span><span class="err">{{</span><span class="w"> </span><span class="n">category</span><span class="p">()</span><span class="w"> </span><span class="err">}}</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">category</span><span class="p">,</span>
+<span class="w">    </span><span class="k">cast</span><span class="p">(</span><span class="k">sum</span><span class="p">(</span><span class="n">output_mw</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="nb">bigint</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">output_mw</span>
+<span class="k">FROM</span><span class="w"> </span><span class="k">output</span>
+<span class="k">GROUP</span><span class="w"> </span><span class="k">BY</span><span class="w"> </span><span class="k">period</span><span class="p">,</span><span class="w"> </span><span class="n">source_type</span>
+<span class="k">ORDER</span><span class="w"> </span><span class="k">BY</span><span class="w"> </span><span class="k">period</span><span class="p">,</span><span class="w"> </span><span class="n">source_type</span>
+</code></pre></div>
+<p>The parts enclosed in <code>{{ }}</code> are written in Jinja, which is a templating language, and dbt renders the template into plain SQL before running it. Four ideas account for most of what dbt does.</p>
+<p>The first is that <strong><code>ref()</code> builds the dependency graph</strong>. The expression <code>{{ ref('output') }}</code> is replaced with the real name of the silver <code>output</code> table, and it also tells dbt that this model depends on that one. From all the <code>ref</code> calls in the project dbt builds a graph of dependencies, which is how it knows to build the silver <code>output</code> table before the gold <code>output_by_category</code> table without being told the order explicitly.</p>
+<p>The second is that <strong>macros act as functions for SQL</strong>. The expression <code>{{ category() }}</code> expands into a <code>CASE</code> expression that folds a dozen source types into five categories, and it is defined once and used wherever that grouping is needed. The <code>{{ day() }}</code> and <code>{{ period_start() }}</code> macros are the local-day helpers from the last post.</p>
+<p>The third is that <strong>materialisations decide how the result is stored</strong>. A model can be materialised as a view, as a table that is rebuilt from scratch on every run, or as an <strong>incremental</strong> table in which each run changes only part of the contents. Every model in my pipeline is incremental.</p>
+<p>The fourth is that <strong>tests are queries which should return no rows</strong>, and these are covered in more detail in <a href="../08-testing/">post 08</a>.</p>
+<p>Those four ideas are most of what there is to dbt. It does not contain a sophisticated execution engine. What it did was take the habits of software engineering (files kept in git, declared dependencies, tests and reusable functions) and apply them to SQL, which before 2016 mostly lived in stored procedures and scheduled scripts.</p>
+<h2 id="wiring-them-to-the-lake">Wiring them to the lake</h2>
+<p>dbt finds its engine through a file called <code>profiles.yml</code>, and this is the most interesting part of the setup. Here it is, slightly trimmed:</p>
+<div class="highlight"><span class="filename">YAML</span><pre><span></span><code><span class="nt">lake</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">outputs</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">lake</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">duckdb</span>
+<span class="w">      </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;:memory:&quot;</span>
+<span class="w">      </span><span class="nt">database</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">lake</span>
+<span class="w">      </span><span class="nt">threads</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1</span>
+<span class="w">      </span><span class="nt">extensions</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">httpfs</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">iceberg</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">postgres</span><span class="p p-Indicator">]</span>
+<span class="w">      </span><span class="nt">secrets</span><span class="p">:</span>
+<span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">s3</span>
+<span class="w">          </span><span class="nt">key_id</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;{{</span><span class="nv"> </span><span class="s">env_var(&#39;S3_ACCESS_KEY_ID&#39;)</span><span class="nv"> </span><span class="s">}}&quot;</span>
+<span class="w">          </span><span class="nt">secret</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;{{</span><span class="nv"> </span><span class="s">env_var(&#39;S3_SECRET_ACCESS_KEY&#39;)</span><span class="nv"> </span><span class="s">}}&quot;</span>
+<span class="w">          </span><span class="nt">endpoint</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;...&quot;</span>
+<span class="w">      </span><span class="nt">attach</span><span class="p">:</span>
+<span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;{{</span><span class="nv"> </span><span class="s">env_var(&#39;CATALOG_WAREHOUSE&#39;)</span><span class="nv"> </span><span class="s">}}&quot;</span>
+<span class="w">          </span><span class="nt">alias</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">lake</span>
+<span class="w">          </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">iceberg</span>
+<span class="w">          </span><span class="nt">options</span><span class="p">:</span>
+<span class="w">            </span><span class="nt">endpoint</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;{{</span><span class="nv"> </span><span class="s">env_var(&#39;CATALOG_URI&#39;)</span><span class="nv"> </span><span class="s">}}&quot;</span>
+<span class="w">            </span><span class="nt">access_delegation_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">none</span>
+<span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;{{</span><span class="nv"> </span><span class="s">env_var(&#39;SERVING_DB_URL&#39;)</span><span class="nv"> </span><span class="s">}}&quot;</span>
+<span class="w">          </span><span class="nt">alias</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">serving</span>
+<span class="w">          </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">postgres</span>
+</code></pre></div>
+<p>Reading from the top, the database path is <code>:memory:</code>, which means a DuckDB instance that exists only for the duration of the run and stores nothing itself. Two things are then attached to it. One is the Iceberg catalog, under the name <code>lake</code>, so that <code>lake.silver.readings</code> refers to an Iceberg table in S3. The other is a Postgres database, under the name <code>serving</code>, which holds the tables that an application reads and is the subject of <a href="../07-serving/">post 07</a>.</p>
+<p>The engine is therefore a stateless process that starts up, reads from S3, writes to S3 and Postgres, and then exits, with all of the state living in the lake. There is no warehouse that has to be kept running, and two runs on two different machines cannot interfere with one another except through Iceberg's commits, which are designed to handle exactly that situation.</p>
+<p>The same file contains a second target called <code>local</code>, in which <code>lake</code> is a plain DuckDB file on disk containing the same schemas. The tests use this target so that they need neither S3 nor a catalog, and the models consist of the same SQL in both cases.</p>
+<h2 id="replacing-a-day">Replacing a day</h2>
+<p>The settings in <code>dbt_project.yml</code>, which apply across the whole project (a dbt <em>project</em> being the directory of models), determine how every model is built:</p>
+<div class="highlight"><span class="filename">YAML</span><pre><span></span><code><span class="nt">models</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">my_project</span><span class="p">:</span>
+<span class="w">    </span><span class="c1"># Replace the day being built: delete the rows with its date, insert the new ones.</span>
+<span class="w">    </span><span class="nt">+materialized</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">incremental</span>
+<span class="w">    </span><span class="nt">+incremental_strategy</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">delete+insert</span>
+<span class="w">    </span><span class="nt">+unique_key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">reading_date</span>
+<span class="w">    </span><span class="nt">+partitioned_by</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">month(reading_date)</span>
+</code></pre></div>
+<p>With the <code>delete+insert</code> strategy and <code>unique_key: reading_date</code>, dbt runs each model's query into a temporary table, deletes every row of the target table whose <code>reading_date</code> appears in that temporary table, and then inserts the new rows. Since each model selects exactly one day, the overall effect is to replace that day.</p>
+<p>The day is passed in as a variable:</p>
+<div class="highlight"><span class="filename">Bash</span><pre><span></span><code>dbt<span class="w"> </span>build<span class="w"> </span>--select<span class="w"> </span>+half_hourly<span class="w"> </span>--vars<span class="w"> </span><span class="s1">&#39;day: 2026-12-28&#39;</span>
+</code></pre></div>
+<p>The <code>day()</code> macro refuses to run if the variable is missing:</p>
+<div class="highlight"><span class="filename">SQL</span><pre><span></span><code><span class="err">{</span><span class="o">%</span><span class="w"> </span><span class="n">macro</span><span class="w"> </span><span class="k">day</span><span class="p">()</span><span class="w"> </span><span class="o">-%</span><span class="err">}</span>
+<span class="w">    </span><span class="err">{</span><span class="o">%-</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="k">execute</span><span class="w"> </span><span class="k">and</span><span class="w"> </span><span class="k">not</span><span class="w"> </span><span class="n">var</span><span class="p">(</span><span class="s1">&#39;day&#39;</span><span class="p">,</span><span class="w"> </span><span class="k">none</span><span class="p">)</span><span class="w"> </span><span class="o">-%</span><span class="err">}</span>
+<span class="w">        </span><span class="err">{{</span><span class="w"> </span><span class="n">exceptions</span><span class="p">.</span><span class="n">raise_compiler_error</span><span class="p">(</span><span class="ss">&quot;This model builds one day: pass --vars &#39;day: YYYY-MM-DD&#39;&quot;</span><span class="p">)</span><span class="w"> </span><span class="err">}}</span>
+<span class="w">    </span><span class="err">{</span><span class="o">%-</span><span class="w"> </span><span class="n">endif</span><span class="w"> </span><span class="o">-%</span><span class="err">}</span>
+<span class="w">    </span><span class="k">cast</span><span class="p">(</span><span class="s1">&#39;{{ var(&#39;</span><span class="k">day</span><span class="s1">&#39;, none) }}&#39;</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nb">date</span><span class="p">)</span>
+<span class="err">{</span><span class="o">%-</span><span class="w"> </span><span class="n">endmacro</span><span class="w"> </span><span class="o">%</span><span class="err">}</span>
+</code></pre></div>
+<p>This is somewhat different from how dbt's tutorials present incremental models. The usual pattern is to select the rows that are newer than the newest row already in the table, which makes each run depend on what the table currently contains. Passing the day in from outside makes a run a pure function of bronze and the day, so any day can be rebuilt at any time and will give the same answer, and this is the idempotency that the last post argued for.</p>
+<p>The <code>+</code> in <code>--select +half_hourly</code> means "and everything that it depends on", so this single command builds the silver tables that the gold table reads, followed by the gold table itself, all for the same day.</p>
+<h2 id="a-run">A run</h2>
+<p>The output of that command is shown below with some lines removed. This particular run was made against the <code>local</code> target, with one day of bronze copied into a DuckDB file:</p>
+<div class="highlight"><pre><span></span><code>7 of 36 START sql incremental model silver.sensors ............................ [RUN]
+7 of 36 OK created sql incremental model silver.sensors ....................... [OK 5760 in 0.34s]
+8 of 36 START sql incremental model silver.prices ............................. [RUN]
+8 of 36 OK created sql incremental model silver.prices ........................ [OK 48 in 0.37s]
+9 of 36 START test has_rows_readings_ ......................................... [RUN]
+9 of 36 PASS has_rows_readings_ ............................................... [PASS in 0.26s]
+10 of 36 START test not_all_null_readings_value ............................... [RUN]
+10 of 36 PASS not_all_null_readings_value ..................................... [PASS in 0.31s]
+...
+25 of 36 START sql incremental model gold.half_hourly ......................... [RUN]
+25 of 36 OK created sql incremental model gold.half_hourly .................... [OK 48 in 0.30s]
+26 of 36 START test in_range_half_hourly_value__70000__5000 ................... [RUN]
+26 of 36 PASS in_range_half_hourly_value__70000__5000 ......................... [PASS in 0.07s]
+...
+Finished running 5 incremental models, 31 data tests in 0 hours 0 minutes and 11.22 seconds (11.22s).
+
+Completed successfully
+
+Done. PASS=36 WARN=0 ERROR=0 SKIP=0 NO-OP=0 REUSED=0 TOTAL=36
+</code></pre></div>
+<p>The run consists of five models and 31 tests, executed in dependency order, and the order is the useful part. The checks on bronze run first, followed by the silver models, then the checks on silver, then the gold model and finally the checks on gold. If any check fails, everything downstream of it is skipped, which means that a bad silver table never gets turned into a bad gold table.</p>
+<p>The timings are also worth looking at. Each model takes about a third of a second, so DuckDB is clearly not the slow part. The command as a whole took 49 seconds by the clock, of which dbt reported 11 seconds for the actual work, and the remainder was spent on dbt starting up and parsing the project. For a table of 48 rows that overhead is out of all proportion, and it is the main thing I would change about the tool.</p>
+<h2 id="calling-dbt-from-python">Calling dbt from Python</h2>
+<p>dbt is normally run from the command line, but it also has a Python entry point called <code>dbtRunner</code>, and I wrap that in a single function which the orchestrator calls:</p>
+<div class="highlight"><span class="filename">Python</span><pre><span></span><code><span class="k">def</span> <span class="nf">build</span><span class="p">(</span><span class="n">model</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">day</span><span class="p">:</span> <span class="n">date</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Build one table and run its checks. Returns its name, such as gold.half_hourly.&quot;&quot;&quot;</span>
+    <span class="n">manifest</span> <span class="o">=</span> <span class="n">_manifest</span><span class="p">()</span>
+    <span class="n">args</span> <span class="o">=</span> <span class="p">[</span><span class="s2">&quot;build&quot;</span><span class="p">,</span> <span class="s2">&quot;--select&quot;</span><span class="p">,</span> <span class="sa">f</span><span class="s2">&quot;+</span><span class="si">{</span><span class="n">model</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">]</span>
+    <span class="k">if</span> <span class="n">read</span> <span class="o">:=</span> <span class="n">_built_tables_read_by</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">manifest</span><span class="p">):</span>
+        <span class="n">args</span> <span class="o">+=</span> <span class="p">[</span><span class="s2">&quot;--exclude&quot;</span><span class="p">,</span> <span class="o">*</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;+</span><span class="si">{</span><span class="n">table</span><span class="si">}</span><span class="s2">&quot;</span> <span class="k">for</span> <span class="n">table</span> <span class="ow">in</span> <span class="n">read</span><span class="p">)]</span>
+    <span class="k">if</span> <span class="n">day</span><span class="p">:</span>
+        <span class="n">args</span> <span class="o">+=</span> <span class="p">[</span><span class="s2">&quot;--vars&quot;</span><span class="p">,</span> <span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">({</span><span class="s2">&quot;day&quot;</span><span class="p">:</span> <span class="n">day</span><span class="o">.</span><span class="n">isoformat</span><span class="p">()})]</span>
+    <span class="n">results</span> <span class="o">=</span> <span class="n">_dbt</span><span class="p">(</span><span class="n">args</span><span class="p">,</span> <span class="n">manifest</span><span class="p">)</span><span class="o">.</span><span class="n">results</span>
+    <span class="o">...</span>
+</code></pre></div>
+<p>There are two details in this function that deserve an explanation. The first is that the parsed project, which dbt calls the <em>manifest</em>, is cached for the lifetime of the process, because parsing accounts for most of the time a run takes. This is my workaround for the overhead described in the previous section.</p>
+<p>The second is the <code>--exclude</code> argument, which deals with gold tables that read other gold tables. Suppose a <code>features</code> table reads <code>half_hourly</code>. Building <code>+features</code> would rebuild <code>half_hourly</code> as well, for the same day, which is wasteful and is actually wrong whenever a model needs an upstream table for a different day, such as yesterday's forecast or last week's value. The function therefore reads the dependency graph and excludes any upstream table that sits above silver, so that each gold table is built by its own run and read by other runs as it stands.</p>
+<p>This function is the entire interface between orchestration and transformation. Airflow knows the name of a table and a day, and it knows nothing at all about SQL.</p>
+<h2 id="rough-edges">Rough edges</h2>
+<p>DuckDB's ability to write to Iceberg is recent, having arrived in 2025, and there are several places where that newness is apparent.</p>
+<p>The first is that <strong>tables cannot be renamed or atomically replaced</strong>. The <code>profiles.yml</code> file has to tell the dbt adapter what the Iceberg extension is unable to do:</p>
+<div class="highlight"><span class="filename">YAML</span><pre><span></span><code><span class="nt">capabilities</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">native_partitioned_by</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">supports_rename</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+<span class="w">  </span><span class="nt">supports_drop_cascade</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+</code></pre></div>
+<p>dbt's ordinary <code>table</code> materialisation builds a new table alongside the old one and then swaps them with a rename, which is not possible here, and that is one of the reasons every model is incremental. For reference tables that are not tied to a day (such as a list of sites or a calendar of holidays), I use a macro that empties and refills the table within one transaction:</p>
+<div class="highlight"><span class="filename">SQL</span><pre><span></span><code><span class="err">{</span><span class="o">%</span><span class="w"> </span><span class="n">macro</span><span class="w"> </span><span class="n">whole_table</span><span class="p">()</span><span class="w"> </span><span class="o">-%</span><span class="err">}</span>
+<span class="w">    </span><span class="err">{{</span><span class="w"> </span><span class="n">config</span><span class="p">(</span>
+<span class="w">        </span><span class="n">incremental_strategy</span><span class="o">=</span><span class="s1">&#39;append&#39;</span><span class="p">,</span>
+<span class="w">        </span><span class="n">unique_key</span><span class="o">=</span><span class="k">none</span><span class="p">,</span>
+<span class="w">        </span><span class="n">partitioned_by</span><span class="o">=</span><span class="k">none</span><span class="p">,</span>
+<span class="w">        </span><span class="n">pre_hook</span><span class="o">=</span><span class="ss">&quot;{% if is_incremental() %}delete from {{ this }}{% endif %}&quot;</span>
+<span class="w">    </span><span class="p">)</span><span class="w"> </span><span class="err">}}</span>
+<span class="err">{</span><span class="o">%-</span><span class="w"> </span><span class="n">endmacro</span><span class="w"> </span><span class="o">%</span><span class="err">}</span>
+</code></pre></div>
+<p>The second is that <strong>deletes leave debris behind</strong>. Using <code>delete+insert</code> on Iceberg writes delete files instead of rewriting the data, which is how the <code>silver.readings</code> table came to hold twice as many rows as it shows, as described in <a href="../03-iceberg/#what-57-commits-did-to-a-table">post 03</a>. There is no compaction anywhere in this stack yet.</p>
+<p>The third is that everything runs on <strong>one thread</strong>. With <code>threads: 1</code>, dbt builds one model at a time, even though it is capable of running models in parallel with each on its own connection. With models this small there is little to be gained from parallelism, and I have not tested how concurrent commits from a single run behave against the catalog.</p>
+<p>The fourth is <strong>dependency conflicts with Airflow</strong>. dbt and Airflow are both large Python applications with firm requirements about their dependencies, and they disagree about a few packages that they share. Arriving at one environment that satisfies both of them required a long comment in my Dockerfile, and many teams avoid the problem altogether by running dbt in a container of its own. It is also the reason I pin <code>dbt-core</code> below version 2, since the new major version changes the Python API that the <code>build</code> function relies on.</p>
+<p>None of these problems stopped me, but all of them are things that a mature warehouse does not require you to think about, and that is the trade-off involved in running the stack yourself.</p>
+<h2 id="alternatives">Alternatives</h2>
+<p><strong>SQLMesh</strong> is dbt's main rival. It parses SQL properly, whereas dbt treats SQL as text to be templated, and it has first-class support for exactly the pattern of building by time interval that I added on top of dbt with <code>--vars</code>. It can also work out which models are affected by a change. I have not used it on this project, so this should be taken as a pointer and not as a review.</p>
+<p><strong>dbt itself is changing.</strong> dbt Labs rewrote the engine in Rust under the name <em>Fusion</em> in 2025, partly in order to fix the parsing overhead that I complained about earlier, and afterwards announced a merger with Fivetran. Where that leaves the open-source project is a reasonable question to ask before committing to it.</p>
+<p><strong>Plain Python</strong>, using Polars or PyIceberg, is what my first version used, in the form of functions that built SQL strings. That approach is fine for five tables, but beyond that point you find yourself writing your own dependency ordering, your own logic for replacing a day and your own checks, which amounts to writing a less capable version of dbt.</p>
+<p><strong>Spark</strong> remains the right choice once the data is too large for one machine, although I would wait until that is actually the case before adopting it.</p>
+<p>To summarise, DuckDB is the engine, which runs in-process and reads the lake directly, while dbt is the build tool, which provides a <code>SELECT</code> for each table, a dependency graph derived from <code>ref()</code>, and tests. The engine is stateless, in that it starts, attaches the catalog, does a day's work and exits. Passing the day in as a variable means that a build depends only on its inputs and not on what the table already holds. The pairing with Iceberg works, but with gaps, including the lack of renames and compaction and a slow start-up.</p>
+<p>Something has to run all of this every morning, and that is the subject of the next post on <a href="../06-orchestration/">orchestration</a>.</p>
+<hr>
+<p>&larr; <a href="/posts/10-data-engineering/04-medallion-layers/">04 - Bronze, silver and gold</a> | <a href="/posts/10-data-engineering/06-orchestration/">06 - Orchestration</a> &rarr;</p>
+</main>
+<hr>
+<footer><a href="https://github.com/jfgrea27">github</a> | <a href="https://www.linkedin.com/in/james-rea/">linkedin</a> | <a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a></footer>
+</body>
+</html>

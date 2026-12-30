@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>02 - Parquet</title>
+<link rel="icon" href="/favicon/favicon.ico">
+<link rel="stylesheet" href="/style.css?v=5">
+
+</head>
+<body>
+<nav><a href="/">home</a> | <a href="/posts/">posts</a> | <a href="/til/">til</a> | <a href="/journey/">journey</a> | <a href="/about/">about</a></nav>
+<hr>
+<main>
+<p><a href="/posts/10-data-engineering/">&larr; Data engineering in 2026</a></p>
+<h1>02 - Parquet</h1>
+<p><small>2026-12-30</small></p>
+<p>Every table in a lake is, at the lowest level, a set of Parquet files. Iceberg, DuckDB and dbt all depend on what this format can do, so it is worth looking inside one before moving up the stack.</p>
+<p>Parquet came out of Twitter and Cloudera in 2013, and its design follows Google's Dremel paper, which describes the system behind BigQuery.</p>
+<table>
+<thead>
+<tr>
+<th>Section</th>
+<th>You'll learn</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#rows-vs-columns">Rows vs columns</a></td>
+<td>Why analytics wants data stored by column</td>
+</tr>
+<tr>
+<td><a href="#the-same-data-five-ways">The same data, five ways</a></td>
+<td>JSON, CSV and Parquet sizes for one real table</td>
+</tr>
+<tr>
+<td><a href="#inside-the-file">Inside the file</a></td>
+<td>Row groups, column chunks, pages, and the footer</td>
+</tr>
+<tr>
+<td><a href="#encodings">Encodings</a></td>
+<td>Dictionary, run-length and delta</td>
+</tr>
+<tr>
+<td><a href="#reading-less">Reading less</a></td>
+<td>Projection and predicate pushdown, counted in bytes</td>
+</tr>
+<tr>
+<td><a href="#why-this-suits-s3">Why this suits S3</a></td>
+<td>Range requests</td>
+</tr>
+<tr>
+<td><a href="#sort-order-matters">Sort order matters</a></td>
+<td>The same rows, shuffled, are six times bigger</td>
+</tr>
+<tr>
+<td><a href="#what-parquet-is-bad-at">What Parquet is bad at</a></td>
+<td>Updates, small files, and wide rows</td>
+</tr>
+<tr>
+<td><a href="#best-practices">Best practices</a></td>
+<td>File and row group sizes, sorting, compression, types, partitioning</td>
+</tr>
+</tbody>
+</table>
+<h2 id="rows-vs-columns">Rows vs columns</h2>
+<p>A CSV file, a JSON file and a Postgres table all store data <strong>by row</strong>, with every field of the first record written before any field of the second. That suits an application, which usually wants one whole record at a time.</p>
+<p>Analytics asks a different kind of question. <em>What was the average reading last week?</em> needs one column out of many across millions of rows, and in a row layout the reader has to step past every other field to reach it.</p>
+<p>A <strong>columnar</strong> format stores all the values of one column together. A query then reads only the columns it names, and because neighbouring values have the same type and are often similar, they compress much better.</p>
+<h2 id="the-same-data-five-ways">The same data, five ways</h2>
+<p>The table I use in this post is a plain time series with a sensor reading every 15 seconds. (It happens to be the frequency of a power grid, which stays close to 50 Hz.) Four weeks of it is 160,472 rows:</p>
+<div class="highlight"><pre><span></span><code>  measurement_date dataset          measurement_time  frequency
+0       2026-12-01    FREQ 2026-12-01 00:00:00+00:00     50.135
+1       2026-12-01    FREQ 2026-12-01 00:00:15+00:00     50.105
+2       2026-12-01    FREQ 2026-12-01 00:00:30+00:00     50.063
+3       2026-12-01    FREQ 2026-12-01 00:00:45+00:00     49.992
+4       2026-12-01    FREQ 2026-12-01 00:01:00+00:00     49.971
+</code></pre></div>
+<p>I exported it from DuckDB in each format:</p>
+<div class="highlight"><span class="filename">SQL</span><pre><span></span><code><span class="k">COPY</span><span class="w"> </span><span class="n">f</span><span class="w"> </span><span class="k">TO</span><span class="w"> </span><span class="s1">&#39;freq.json&#39;</span><span class="w"> </span><span class="p">(</span><span class="n">FORMAT</span><span class="w"> </span><span class="n">json</span><span class="p">);</span>
+<span class="k">COPY</span><span class="w"> </span><span class="n">f</span><span class="w"> </span><span class="k">TO</span><span class="w"> </span><span class="s1">&#39;freq.csv&#39;</span><span class="w"> </span><span class="p">(</span><span class="n">FORMAT</span><span class="w"> </span><span class="n">csv</span><span class="p">,</span><span class="w"> </span><span class="n">HEADER</span><span class="p">);</span>
+<span class="k">COPY</span><span class="w"> </span><span class="n">f</span><span class="w"> </span><span class="k">TO</span><span class="w"> </span><span class="s1">&#39;freq_snappy.parquet&#39;</span><span class="w"> </span><span class="p">(</span><span class="n">FORMAT</span><span class="w"> </span><span class="n">parquet</span><span class="p">,</span><span class="w"> </span><span class="n">COMPRESSION</span><span class="w"> </span><span class="n">snappy</span><span class="p">);</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Format</th>
+<th style="text-align: right;">Size (bytes)</th>
+<th style="text-align: right;">Smaller than JSON</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>JSON lines</td>
+<td style="text-align: right;">18,276,153</td>
+<td style="text-align: right;">1x</td>
+</tr>
+<tr>
+<td>CSV</td>
+<td style="text-align: right;">7,364,109</td>
+<td style="text-align: right;">2.5x</td>
+</tr>
+<tr>
+<td>CSV, gzipped</td>
+<td style="text-align: right;">740,296</td>
+<td style="text-align: right;">25x</td>
+</tr>
+<tr>
+<td>Parquet, default settings</td>
+<td style="text-align: right;">1,295,778</td>
+<td style="text-align: right;">14x</td>
+</tr>
+<tr>
+<td>Parquet, v2 encodings and Zstandard</td>
+<td style="text-align: right;">187,611</td>
+<td style="text-align: right;">97x</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>Note:</strong> How well data compresses depends heavily on the data. A regular time series with few distinct values is close to the best case for Parquet, so treat these numbers as an illustration and not as ratios to expect on your own data.</p>
+</blockquote>
+<p>Parquet with default settings is more than five times smaller than CSV, and very little of that comes from compression, since with compression switched off the file is still only 1,474,285 bytes. The gzipped CSV is smaller still, but it has to be decompressed from the first byte before anything can be read, whereas Parquet can return one column for one week without touching the rest. The last row is the interesting one, and we will come back to it.</p>
+<h2 id="inside-the-file">Inside the file</h2>
+<p>A Parquet file is laid out like this:</p>
+<div class="highlight"><pre><span></span><code>PAR1                              4-byte magic number
+┌ Row group 0 ──────────────────┐
+│  column chunk: measurement_date
+│  column chunk: dataset
+│  column chunk: measurement_time
+│  column chunk: frequency
+└───────────────────────────────┘
+┌ Row group 1 ──────────────────┐
+│  ... the same four columns
+└───────────────────────────────┘
+Footer                            schema, where every chunk is, statistics
+&lt;footer length&gt;                   4 bytes
+PAR1                              magic number again
+</code></pre></div>
+<p>A <strong>row group</strong> is a horizontal slice of the table (122,880 rows by default in DuckDB). Within it, each column is stored separately as a <strong>column chunk</strong>, which is divided into <strong>pages</strong> that are encoded and compressed. The <strong>footer</strong> holds the schema and, for every column chunk, its byte offset, size and statistics (minimum, maximum and null count).</p>
+<p>The footer is at the end so that a writer can stream the data out and record afterwards where everything landed. A reader works from the back: it reads the last 8 bytes to get the footer's length, then the footer, and then knows where every column lives without having read any data.</p>
+<div class="highlight"><span class="filename">Python</span><pre><span></span><code><span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="s2">&quot;freq_snappy.parquet&quot;</span><span class="p">,</span> <span class="s2">&quot;rb&quot;</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+    <span class="n">head</span> <span class="o">=</span> <span class="n">f</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="mi">4</span><span class="p">)</span>
+    <span class="n">f</span><span class="o">.</span><span class="n">seek</span><span class="p">(</span><span class="o">-</span><span class="mi">8</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+    <span class="n">tail</span> <span class="o">=</span> <span class="n">f</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="mi">8</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">head</span><span class="p">,</span> <span class="n">struct</span><span class="o">.</span><span class="n">unpack</span><span class="p">(</span><span class="s2">&quot;&lt;I&quot;</span><span class="p">,</span> <span class="n">tail</span><span class="p">[:</span><span class="mi">4</span><span class="p">])[</span><span class="mi">0</span><span class="p">],</span> <span class="n">tail</span><span class="p">[</span><span class="mi">4</span><span class="p">:])</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>b&#39;PAR1&#39; 1047 b&#39;PAR1&#39;
+</code></pre></div>
+<p>The footer for 160,472 rows is 1,047 bytes. DuckDB's <code>parquet_metadata</code> function shows what is in it:</p>
+<div class="highlight"><span class="filename">SQL</span><pre><span></span><code><span class="k">SELECT</span><span class="w"> </span><span class="n">row_group_id</span><span class="p">,</span><span class="w"> </span><span class="n">path_in_schema</span><span class="p">,</span><span class="w"> </span><span class="n">num_values</span><span class="p">,</span>
+<span class="w">       </span><span class="n">stats_min_value</span><span class="p">,</span><span class="w"> </span><span class="n">stats_max_value</span><span class="p">,</span><span class="w"> </span><span class="n">total_compressed_size</span>
+<span class="k">FROM</span><span class="w"> </span><span class="n">parquet_metadata</span><span class="p">(</span><span class="s1">&#39;freq_snappy.parquet&#39;</span><span class="p">);</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>   row_group_id    path_in_schema  num_values         stats_min_value         stats_max_value  total_compressed_size
+0             0  measurement_date      122880              2026-12-01              2026-12-22                    197
+1             0           dataset      122880                    FREQ                    FREQ                     49
+2             0  measurement_time      122880  2026-12-01 00:00:00+00  2026-12-22 11:21:45+00                 847656
+3             0         frequency      122880                     0.0                  50.225                 141158
+4             1  measurement_date       37592              2026-12-22              2026-12-28                     86
+5             1           dataset       37592                    FREQ                    FREQ                     49
+6             1  measurement_time       37592  2026-12-22 11:22:00+00  2026-12-28 23:59:45+00                 259342
+7             1         frequency       37592                  49.768                  50.214                  44938
+</code></pre></div>
+<p>The compressed sizes in the last column explain most of the file. <code>dataset</code> holds the string <code>FREQ</code> 122,880 times in 49 bytes, and <code>measurement_date</code> holds 22 dates in 197 bytes. <code>frequency</code> takes 141 KB, and <code>measurement_time</code> takes 848 KB, which is about two thirds of the file.</p>
+<p>The statistics also show a minimum of <code>0.0</code> in a column that should stay between about 49 and 51. The source has two readings of exactly zero that nothing upstream removed, and the footer turns out to be a cheap place to spot that kind of problem.</p>
+<h2 id="encodings">Encodings</h2>
+<p>Before compressing, Parquet <strong>encodes</strong> each column in a way that suits its values, which is why even the uncompressed file was much smaller than the CSV.</p>
+<ul>
+<li><strong>Dictionary encoding</strong> writes each distinct value once and replaces the column with small integers pointing into that dictionary. <code>frequency</code> has only 424 distinct values, so each one is stored as a 9-bit index in place of an 8-byte number.</li>
+<li><strong>Run-length encoding</strong> stores a repeated value once with a count. The <code>dataset</code> column is a single run of <code>FREQ</code>, and the date column is 22 runs.</li>
+<li><strong>Delta encoding</strong> stores the differences between neighbouring values, which suits numbers that change by small amounts.</li>
+</ul>
+<p>PyArrow shows which encoding each chunk used:</p>
+<div class="highlight"><span class="filename">Python</span><pre><span></span><code><span class="n">rg</span> <span class="o">=</span> <span class="n">pq</span><span class="o">.</span><span class="n">ParquetFile</span><span class="p">(</span><span class="s2">&quot;freq_snappy.parquet&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">metadata</span><span class="o">.</span><span class="n">row_group</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">rg</span><span class="o">.</span><span class="n">num_columns</span><span class="p">):</span>
+    <span class="n">c</span> <span class="o">=</span> <span class="n">rg</span><span class="o">.</span><span class="n">column</span><span class="p">(</span><span class="n">i</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">c</span><span class="o">.</span><span class="n">path_in_schema</span><span class="p">,</span> <span class="n">c</span><span class="o">.</span><span class="n">physical_type</span><span class="p">,</span> <span class="n">c</span><span class="o">.</span><span class="n">encodings</span><span class="p">,</span>
+          <span class="n">c</span><span class="o">.</span><span class="n">total_uncompressed_size</span><span class="p">,</span> <span class="n">c</span><span class="o">.</span><span class="n">total_compressed_size</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>measurement_date INT32 (&#39;PLAIN_DICTIONARY&#39;,) 191 197
+dataset BYTE_ARRAY (&#39;PLAIN_DICTIONARY&#39;,) 45 49
+measurement_time INT64 (&#39;PLAIN&#39;,) 983063 847656
+frequency DOUBLE (&#39;PLAIN_DICTIONARY&#39;,) 142008 141158
+</code></pre></div>
+<p><code>measurement_time</code> is <code>PLAIN</code>, meaning every timestamp is written in full as 8 bytes. A dictionary would not help because every value is different, but the values rise by exactly 15 seconds each row, which is the ideal case for delta encoding. DuckDB does not use it by default because older readers may not understand it, so it has to be requested:</p>
+<div class="highlight"><span class="filename">SQL</span><pre><span></span><code><span class="k">COPY</span><span class="w"> </span><span class="n">f</span><span class="w"> </span><span class="k">TO</span><span class="w"> </span><span class="s1">&#39;freq_v2_zstd.parquet&#39;</span>
+<span class="w">    </span><span class="p">(</span><span class="n">FORMAT</span><span class="w"> </span><span class="n">parquet</span><span class="p">,</span><span class="w"> </span><span class="n">COMPRESSION</span><span class="w"> </span><span class="n">zstd</span><span class="p">,</span><span class="w"> </span><span class="n">PARQUET_VERSION</span><span class="w"> </span><span class="n">v2</span><span class="p">);</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>0 measurement_date INT32 (&#39;RLE_DICTIONARY&#39;,) 190 164
+0 dataset BYTE_ARRAY (&#39;RLE_DICTIONARY&#39;,) 45 63
+0 measurement_time INT64 (&#39;DELTA_BINARY_PACKED&#39;,) 1842 81
+0 frequency DOUBLE (&#39;RLE_DICTIONARY&#39;,) 142008 140510
+</code></pre></div>
+<p>The timestamp column went from 847,656 bytes to 81, and the file from 1.3 MB to 188 KB. The encoding does most of the work here and the codec very little: with v2 encodings, the gap between no compression (192,547 bytes) and Zstandard (187,611) is under 3%.</p>
+<h2 id="reading-less">Reading less</h2>
+<p>The other half of Parquet's value is the data a query never reads. <strong>Projection pushdown</strong> means reading only the columns a query names, and <strong>predicate pushdown</strong> means using the footer's statistics to skip row groups that cannot contain a match.</p>
+<p>To measure both, I wrapped the file in an object that records every read and passed it to PyArrow:</p>
+<div class="highlight"><span class="filename">Python</span><pre><span></span><code><span class="k">class</span> <span class="nc">Counting</span><span class="p">(</span><span class="n">io</span><span class="o">.</span><span class="n">FileIO</span><span class="p">):</span>
+    <span class="k">def</span> <span class="nf">read</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">n</span><span class="o">=-</span><span class="mi">1</span><span class="p">):</span>
+        <span class="n">pos</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">tell</span><span class="p">()</span>
+        <span class="n">data</span> <span class="o">=</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">reads</span><span class="o">.</span><span class="n">append</span><span class="p">((</span><span class="n">pos</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">data</span><span class="p">)))</span>
+        <span class="k">return</span> <span class="n">data</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>file size                                             1,295,778 bytes
+
+open (footer only)                              1 reads     65,536 bytes
+select *                                        2 reads  1,359,011 bytes
+select frequency                                3 reads    251,632 bytes
+select measurement_date                         3 reads     65,819 bytes
+frequency where time &gt;= 25 Dec                  2 reads    369,816 bytes
+</code></pre></div>
+<p>Opening the file is one read of the last 64 KB, because the reader does not know the footer's length in advance and fetches a chunk large enough to contain it. Selecting <code>frequency</code> adds only the two <code>frequency</code> chunks, and the 1.1 MB of timestamps is never touched. Selecting <code>measurement_date</code> reads 283 bytes of data on top of the footer.</p>
+<p>The filtered query asks for readings from 25 December. The footer says row group 0 ends on 22 December, so it is skipped entirely, including its 141 KB of <code>frequency</code> values, on the strength of a statistic about a different column.</p>
+<p>Parquet also has a <strong>page index</strong>, which records statistics per page, and <strong>bloom filters</strong>, which answer whether an exact value appears in a chunk at all. I won't go through them here.</p>
+<h2 id="why-this-suits-s3">Why this suits S3</h2>
+<p>Object storage has no <code>seek</code>, but it does support the HTTP <code>Range</code> header, and each read above maps to one range request using the offsets in the footer:</p>
+<div class="highlight"><pre><span></span><code>GET /bucket/freq.parquet   Range: bytes=-65536           the footer
+GET /bucket/freq.parquet   Range: bytes=847906-989063    frequency, row group 0
+GET /bucket/freq.parquet   Range: bytes=1248541-1293478  frequency, row group 1
+</code></pre></div>
+<p>This is why an engine on a laptop can query files it has never downloaded. A 10 GB file in S3 costs a few kilobytes to open, and a query pays only for the columns and row groups it needs.</p>
+<h2 id="sort-order-matters">Sort order matters</h2>
+<p>Everything so far depended on the rows being in time order. Here are the same rows written in random order with the same settings:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th style="text-align: right;">Size</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sorted by <code>measurement_time</code></td>
+<td style="text-align: right;">187,611</td>
+</tr>
+<tr>
+<td>Shuffled</td>
+<td style="text-align: right;">1,125,412</td>
+</tr>
+</tbody>
+</table>
+<p>The file is six times larger, because the deltas between timestamps are now random and the dates no longer come in runs. The statistics stop being useful too:</p>
+<div class="highlight"><pre><span></span><code>0 2026-12-01 00:00:15+00:00 2026-12-28 23:59:45+00:00
+1 2026-12-01 00:00:00+00:00 2026-12-28 23:58:15+00:00
+</code></pre></div>
+<p>Both row groups span the whole month, so no filter on time can skip either. Parquet does not sort anything itself. It records statistics about whatever order it was given, so the order has to come from the writer.</p>
+<h2 id="what-parquet-is-bad-at">What Parquet is bad at</h2>
+<ul>
+<li><strong>Changing data.</strong> A file cannot be edited in place, so changing one row means rewriting the file. Updates in a lakehouse are new files plus a note of which old rows to ignore, which is the table format's job and the subject of the next post.</li>
+<li><strong>Small files.</strong> Every file costs at least one request for its footer, which a file of 48 rows cannot justify. The next post shows how this builds up.</li>
+<li><strong>Fetching one row.</strong> Parquet has to decode a page from every column to return a single record, and a database does that far better (<a href="../07-serving/">post 07</a>).</li>
+<li><strong>Very wide data.</strong> A table with thousands of columns has a footer of megabytes that every reader must parse first. New formats such as Lance and Vortex are aimed at this, though I would still choose Parquet today.</li>
+</ul>
+<h2 id="best-practices">Best practices</h2>
+<ul>
+<li><strong>Aim for files of 128 MB to 1 GB.</strong> This is the nearest thing to a standard size. Iceberg's default target is 512 MB and Delta Lake's is about 1 GB. Smaller files cost more in requests and metadata than they hold in data, so when data arrives in small pieces, compact it periodically.</li>
+<li><strong>Leave the row group size near its default.</strong> Smaller groups allow more skipping but add overhead. A file should hold several, because a file with one row group cannot be partly skipped.</li>
+<li><strong>Sort by the column you filter on</strong> before writing. It makes files smaller and statistics useful at the same time.</li>
+<li><strong>Use Zstandard.</strong> It gives smaller files than Snappy at a similar speed, and every current reader supports it.</li>
+<li><strong>Turn on the newer encodings</strong> if all of your readers support them.</li>
+<li><strong>Give columns their real types.</strong> A timestamp stored as a string cannot be delta-encoded, and its statistics sort alphabetically.</li>
+<li><strong>Do not over-partition.</strong> A partition that holds less than a file's worth of data guarantees small files. Each one should hold at least a few hundred megabytes.</li>
+<li><strong>Keep the schema consistent across files.</strong> Parquet does not enforce this, and a table format does.</li>
+<li><strong>Select only the columns you need,</strong> since <code>SELECT *</code> gives up most of the benefit.</li>
+</ul>
+<p>The files themselves are immutable, so the next post is about building a table that changes out of files that cannot, using <a href="../03-iceberg/">Iceberg</a>.</p>
+<h2 id="further-reading">Further reading</h2>
+<ul>
+<li>The <a href="https://parquet.apache.org/docs/file-format/">Parquet format specification</a></li>
+<li>Melnik et al., <a href="https://research.google/pubs/dremel-interactive-analysis-of-web-scale-datasets-2/"><em>Dremel: Interactive Analysis of Web-Scale Datasets</em></a> (2010)</li>
+<li>DuckDB's <a href="https://duckdb.org/docs/stable/data/parquet/overview">Parquet documentation</a>, for <code>parquet_metadata</code> and the write options</li>
+</ul>
+<hr>
+<p>&larr; <a href="/posts/10-data-engineering/01-where-we-are/">01 - Where we are</a> | <a href="/posts/10-data-engineering/03-iceberg/">03 - Tables and catalogs: Iceberg</a> &rarr;</p>
+</main>
+<hr>
+<footer><a href="https://github.com/jfgrea27">github</a> | <a href="https://www.linkedin.com/in/james-rea/">linkedin</a> | <a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a></footer>
+</body>
+</html>

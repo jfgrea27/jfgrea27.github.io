@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>08 - Testing and data quality</title>
+<link rel="icon" href="/favicon/favicon.ico">
+<link rel="stylesheet" href="/style.css?v=5">
+
+</head>
+<body>
+<nav><a href="/">home</a> | <a href="/posts/">posts</a> | <a href="/til/">til</a> | <a href="/journey/">journey</a> | <a href="/about/">about</a></nav>
+<hr>
+<main>
+<p><a href="/posts/10-data-engineering/">&larr; Data engineering in 2026</a></p>
+<h1>08 - Testing and data quality</h1>
+<p><small>2026-12-30</small></p>
+<p>In application code there is one thing that can be wrong, which is the code itself. A pipeline has two, because the code can be wrong, and the code can also be perfectly correct while the <strong>data</strong> is wrong on account of something the source changed overnight.</p>
+<p>These two kinds of failure need different kinds of test, and the tests run at different times. Tests of the code run before you merge a change. Tests of the data have to run in production every day, because production is the only place where tomorrow's data will ever exist.</p>
+<table>
+<thead>
+<tr>
+<th>Section</th>
+<th>You'll learn</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#four-kinds-of-test">Four kinds of test</a></td>
+<td>What each one catches</td>
+</tr>
+<tr>
+<td><a href="#testing-code-fake-the-edges">Testing code: fake the edges</a></td>
+<td>Sources and storage without a network</td>
+</tr>
+<tr>
+<td><a href="#testing-models-swap-the-lake">Testing models: swap the lake</a></td>
+<td>Running real SQL against a file</td>
+</tr>
+<tr>
+<td><a href="#fast-and-slow">Fast and slow</a></td>
+<td>607 tests, and which run when</td>
+</tr>
+<tr>
+<td><a href="#testing-data-checks-on-every-build">Testing data: checks on every build</a></td>
+<td>Queries that should return nothing</td>
+</tr>
+<tr>
+<td><a href="#five-checks-worth-stealing">Five checks worth stealing</a></td>
+<td>Empty tables, vanished fields, ranges, gaps, references</td>
+</tr>
+<tr>
+<td><a href="#check-the-day-not-the-table">Check the day, not the table</a></td>
+<td>Keeping checks fast as the table grows</td>
+</tr>
+<tr>
+<td><a href="#fail-or-warn">Fail or warn</a></td>
+<td>Deciding what stops the pipeline</td>
+</tr>
+<tr>
+<td><a href="#what-tests-dont-catch">What tests don't catch</a></td>
+<td>Plausible wrong numbers</td>
+</tr>
+</tbody>
+</table>
+<h2 id="four-kinds-of-test">Four kinds of test</h2>
+<table>
+<thead>
+<tr>
+<th>Kind</th>
+<th>Tests</th>
+<th>Runs</th>
+<th>Catches</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Unit test</strong></td>
+<td>Python code</td>
+<td>before merge</td>
+<td>a parser that mishandles a field, a date off by one</td>
+</tr>
+<tr>
+<td><strong>Model test</strong></td>
+<td>SQL, on hand-made input</td>
+<td>before merge</td>
+<td>a join that duplicates rows, a wrong aggregate</td>
+</tr>
+<tr>
+<td><strong>Data test</strong></td>
+<td>real data, after each build</td>
+<td>in production</td>
+<td>a field the source dropped, a gap, an impossible value</td>
+</tr>
+<tr>
+<td><strong>Contract test</strong></td>
+<td>the interface between two components</td>
+<td>before merge</td>
+<td>a renamed column a consumer still reads</td>
+</tr>
+</tbody>
+</table>
+<p>The first two kinds are ordinary software testing applied to a pipeline, and the third is the one that makes data engineering different from other kinds of software work. The fourth came up in <a href="../07-serving/#a-contract-in-a-yaml-file">post 07</a>.</p>
+<h2 id="testing-code-fake-the-edges">Testing code: fake the edges</h2>
+<p>The Python code in a pipeline talks to two things outside itself, namely the sources it fetches from and the storage it writes to, and neither of them should be required in order to run the tests.</p>
+<p>For the sources, each API client is tested against canned HTTP responses. The cases that are most worth writing are the unhappy ones, such as a 503 response, a rate limit, a page that comes back empty and a record with a field missing.</p>
+<p>For storage, the functions that write to bronze accept an Iceberg catalog as a parameter. In production that catalog is a REST catalog on the network with its files in S3, while in the tests it is PyIceberg's SQL catalog, which uses SQLite to hold the pointer and a temporary directory to hold the files:</p>
+<div class="highlight"><span class="filename">Python</span><pre><span></span><code><span class="nd">@pytest</span><span class="o">.</span><span class="n">fixture</span>
+<span class="k">def</span> <span class="nf">catalog</span><span class="p">(</span><span class="n">tmp_path</span><span class="p">:</span> <span class="n">Path</span><span class="p">,</span> <span class="n">monkeypatch</span><span class="p">:</span> <span class="n">pytest</span><span class="o">.</span><span class="n">MonkeyPatch</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Catalog</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;A real Iceberg catalog on local disk, swapped in for the REST one.&quot;&quot;&quot;</span>
+    <span class="n">catalog</span> <span class="o">=</span> <span class="n">SqlCatalog</span><span class="p">(</span>
+        <span class="s2">&quot;test&quot;</span><span class="p">,</span>
+        <span class="n">uri</span><span class="o">=</span><span class="sa">f</span><span class="s2">&quot;sqlite:///</span><span class="si">{</span><span class="n">tmp_path</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="s1">&#39;catalog.db&#39;</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">,</span>
+        <span class="n">warehouse</span><span class="o">=</span><span class="sa">f</span><span class="s2">&quot;file://</span><span class="si">{</span><span class="n">tmp_path</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="s1">&#39;warehouse&#39;</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">monkeypatch</span><span class="o">.</span><span class="n">setattr</span><span class="p">(</span><span class="s2">&quot;pipeline.storage.get_catalog&quot;</span><span class="p">,</span> <span class="k">lambda</span><span class="p">:</span> <span class="n">catalog</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">catalog</span>
+</code></pre></div>
+<p>This fixture is not a mock, because it writes real Iceberg metadata and real Parquet files and commits real snapshots. A test can load the same day twice and assert that the table contains only one copy of that day. It is the open format that makes this possible, since the catalog is an interface with several implementations and one of those implementations needs nothing more than a directory.</p>
+<h2 id="testing-models-swap-the-lake">Testing models: swap the lake</h2>
+<p>The SQL models are harder to test, because they run inside dbt, on DuckDB, against tables in the lake, and starting an object store and a catalog for every test would be both slow and fragile.</p>
+<p><a href="../05-dbt-and-duckdb/#wiring-them-to-the-lake">Post 05</a> mentioned that the dbt profile has two targets. In the production target, the name <code>lake</code> refers to an attached Iceberg catalog, whereas in the <code>local</code> target, <code>lake</code> is a DuckDB file containing the same schema names:</p>
+<div class="highlight"><span class="filename">YAML</span><pre><span></span><code><span class="nt">local</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">duckdb</span>
+<span class="w">  </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;:memory:&quot;</span>
+<span class="w">  </span><span class="nt">attach</span><span class="p">:</span>
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;{{</span><span class="nv"> </span><span class="s">env_var(&#39;LOCAL_LAKE_PATH&#39;,</span><span class="nv"> </span><span class="s">&#39;target/lake.duckdb&#39;)</span><span class="nv"> </span><span class="s">}}&quot;</span>
+<span class="w">      </span><span class="nt">alias</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">lake</span>
+</code></pre></div>
+<p>The models are unaware of the difference, since they refer to <code>lake.silver.readings</code> in both cases. A model test therefore consists of putting a few hand-written JSON records into <code>bronze</code> in a temporary DuckDB file, running the real build for a day, and then reading the result and making assertions about it:</p>
+<div class="highlight"><span class="filename">Python</span><pre><span></span><code><span class="k">def</span> <span class="nf">test_a_row_of_the_next_day_is_dropped</span><span class="p">(</span><span class="n">lake</span><span class="p">:</span> <span class="n">Lake</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="n">save_bronze</span><span class="p">(</span><span class="s2">&quot;readings&quot;</span><span class="p">,</span> <span class="p">[</span><span class="n">reading</span><span class="p">(</span><span class="n">DAY</span><span class="p">,</span> <span class="n">period</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span> <span class="n">reading</span><span class="p">(</span><span class="n">NEXT_DAY</span><span class="p">,</span> <span class="n">period</span><span class="o">=</span><span class="mi">1</span><span class="p">)],</span> <span class="n">DAY</span><span class="p">)</span>
+
+    <span class="n">build</span><span class="p">(</span><span class="s2">&quot;readings&quot;</span><span class="p">,</span> <span class="n">DAY</span><span class="p">)</span>
+
+    <span class="k">assert</span> <span class="p">[</span><span class="n">row</span><span class="p">[</span><span class="s2">&quot;reading_date&quot;</span><span class="p">]</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">lake</span><span class="o">.</span><span class="n">scan</span><span class="p">(</span><span class="s2">&quot;silver.readings&quot;</span><span class="p">)]</span> <span class="o">==</span> <span class="p">[</span><span class="n">DAY</span><span class="p">]</span>
+</code></pre></div>
+<p>The SQL being tested is the same SQL that runs in production, as opposed to a copy of it or a re-implementation of it in Python. Because the engine is a library, the test runs anywhere that <code>pytest</code> runs, without any services. I think this is the strongest practical argument for using an in-process engine, because with a cloud warehouse a test like this would need a real warehouse and a network connection.</p>
+<p>There are a handful of cases that I find worth writing for nearly every model. One is to build the same day twice and check that the table is unchanged, which tests the idempotency from <a href="../04-medallion-layers/#replace-dont-append">post 04</a> directly. Another is to build two different days and check that the first is still present afterwards. A third is to feed the model a duplicate row and a row from the wrong day and check that neither survives. A fourth is to leave out an optional input, since a table that is allowed to arrive late should produce nulls and not a failure. The last is to build a day on which the clocks change, so that the 46-period and 50-period cases are covered.</p>
+<p>There is a gap in this approach which I should be clear about. The tests run against a DuckDB file, whereas production runs against Iceberg through DuckDB's Iceberg extension, so although the SQL is identical, the write path is not. The limitation that Iceberg tables cannot be renamed, described in <a href="../05-dbt-and-duckdb/#rough-edges">post 05</a>, could not have been found by these tests. A small number of tests against the real stack running in Docker would cover that gap, and I have not yet written them.</p>
+<h2 id="fast-and-slow">Fast and slow</h2>
+<p>My pipeline has 607 tests, of which 141 build tables with dbt. Those are slow, at a few seconds each, because of the start-up cost that was measured in post 05. The division between fast and slow tests is made automatically, according to which fixture a test asks for:</p>
+<div class="highlight"><span class="filename">Python</span><pre><span></span><code><span class="k">def</span> <span class="nf">pytest_collection_modifyitems</span><span class="p">(</span><span class="n">items</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">pytest</span><span class="o">.</span><span class="n">Item</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">items</span><span class="p">:</span>
+        <span class="k">if</span> <span class="s2">&quot;lake&quot;</span> <span class="ow">in</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="s2">&quot;fixturenames&quot;</span><span class="p">,</span> <span class="p">()):</span>
+            <span class="n">item</span><span class="o">.</span><span class="n">add_marker</span><span class="p">(</span><span class="n">pytest</span><span class="o">.</span><span class="n">mark</span><span class="o">.</span><span class="n">slow</span><span class="p">)</span>
+</code></pre></div>
+<p>A pre-push hook runs <code>pytest -m "not slow"</code>, which takes about a minute, and CI runs the entire suite, which takes over twenty minutes.</p>
+<p>I would rather have the slow tests than not have them, but twenty minutes is long enough that people stop waiting for the result. Nearly all of that time is dbt overhead as opposed to time spent running queries, so it is the same complaint that I made in post 05, and it is felt more keenly here.</p>
+<h2 id="testing-data-checks-on-every-build">Testing data: checks on every build</h2>
+<p>This brings us to the other half of the problem, in which the code is correct and has been merged, and then the following day the source renames a field.</p>
+<p>A <strong>data test</strong> in dbt is a query that selects the rows which are wrong, so that if the query returns nothing the test passes. dbt comes with four of them (<code>not_null</code>, <code>unique</code>, <code>accepted_values</code> and <code>relationships</code>), and you write any others that you need. They are declared alongside the model:</p>
+<div class="highlight"><span class="filename">YAML</span><pre><span></span><code><span class="nt">models</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">readings</span>
+<span class="w">    </span><span class="nt">data_tests</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">has_rows</span><span class="p p-Indicator">]</span>
+<span class="w">    </span><span class="nt">columns</span><span class="p">:</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">period</span>
+<span class="w">        </span><span class="nt">data_tests</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">not_null</span><span class="p p-Indicator">]</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">value</span>
+<span class="w">        </span><span class="nt">data_tests</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">not_all_null</span><span class="p p-Indicator">]</span>
+</code></pre></div>
+<p>The <code>dbt build</code> command runs each model's tests immediately after building the model, and it skips everything downstream if one of them fails. We saw that ordering in the output shown in post 05, where the checks on bronze ran first, followed by silver, the checks on silver and then gold. A failed check on silver means that gold is not rebuilt for that day and yesterday's good version stays in place. In other words, the checks act as a gate within the pipeline, as opposed to being a report that somebody reads afterwards.</p>
+<h2 id="five-checks-worth-stealing">Five checks worth stealing</h2>
+<p>These are the custom checks that I use, each of which is a few lines of SQL.</p>
+<p>The first is <code>has_rows</code>, which checks that the table is not empty:</p>
+<div class="highlight"><span class="filename">SQL</span><pre><span></span><code><span class="err">{</span><span class="o">%</span><span class="w"> </span><span class="n">test</span><span class="w"> </span><span class="n">has_rows</span><span class="p">(</span><span class="n">model</span><span class="p">)</span><span class="w"> </span><span class="o">%</span><span class="err">}</span>
+<span class="k">select</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="n">empty</span>
+<span class="k">where</span><span class="w"> </span><span class="k">not</span><span class="w"> </span><span class="k">exists</span><span class="w"> </span><span class="p">(</span><span class="k">select</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="k">from</span><span class="w"> </span><span class="err">{{</span><span class="w"> </span><span class="n">model</span><span class="w"> </span><span class="err">}}</span><span class="p">)</span>
+<span class="err">{</span><span class="o">%</span><span class="w"> </span><span class="n">endtest</span><span class="w"> </span><span class="o">%</span><span class="err">}</span>
+</code></pre></div>
+<p>When applied to a bronze table, this amounts to asking whether the load happened. It runs before anything is built on top of bronze, so a missing load stops the run with a clear message, where otherwise it would produce an empty gold table that looks like an unusually quiet day.</p>
+<p>The second is <code>not_all_null</code>, which checks that a field still exists:</p>
+<div class="highlight"><span class="filename">SQL</span><pre><span></span><code><span class="err">{</span><span class="o">%</span><span class="w"> </span><span class="n">test</span><span class="w"> </span><span class="n">not_all_null</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="k">column_name</span><span class="p">)</span><span class="w"> </span><span class="o">%</span><span class="err">}</span>
+<span class="k">select</span><span class="w"> </span><span class="s1">&#39;{{ column_name }}&#39;</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="n">all_null</span>
+<span class="k">where</span><span class="w"> </span><span class="k">exists</span><span class="w"> </span><span class="p">(</span><span class="k">select</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="k">from</span><span class="w"> </span><span class="err">{{</span><span class="w"> </span><span class="n">model</span><span class="w"> </span><span class="err">}}</span><span class="p">)</span>
+<span class="w">    </span><span class="k">and</span><span class="w"> </span><span class="k">not</span><span class="w"> </span><span class="k">exists</span><span class="w"> </span><span class="p">(</span><span class="k">select</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="k">from</span><span class="w"> </span><span class="err">{{</span><span class="w"> </span><span class="n">model</span><span class="w"> </span><span class="err">}}</span><span class="w"> </span><span class="k">where</span><span class="w"> </span><span class="err">{{</span><span class="w"> </span><span class="k">column_name</span><span class="w"> </span><span class="err">}}</span><span class="w"> </span><span class="k">is</span><span class="w"> </span><span class="k">not</span><span class="w"> </span><span class="k">null</span><span class="p">)</span>
+<span class="err">{</span><span class="o">%</span><span class="w"> </span><span class="n">endtest</span><span class="w"> </span><span class="o">%</span><span class="err">}</span>
+</code></pre></div>
+<p>This is the guard against the silent-null problem described in <a href="../04-medallion-layers/#what-it-costs">post 04</a>. When bronze is raw JSON, a field that the source has renamed reads as null in every row, and nothing raises an error. A plain <code>not_null</code> test is too strict for most real fields, because sources leave values out of individual records all the time, so the more useful question is whether every row is null. A few nulls in a column are normal, whereas a column that is entirely null almost always means that the schema has changed.</p>
+<p>The third is <code>in_range</code>, which checks that a value is physically possible:</p>
+<div class="highlight"><span class="filename">SQL</span><pre><span></span><code><span class="err">{</span><span class="o">%</span><span class="w"> </span><span class="n">test</span><span class="w"> </span><span class="n">in_range</span><span class="p">(</span><span class="n">model</span><span class="p">,</span><span class="w"> </span><span class="k">column_name</span><span class="p">,</span><span class="w"> </span><span class="k">min</span><span class="o">=</span><span class="k">none</span><span class="p">,</span><span class="w"> </span><span class="k">max</span><span class="o">=</span><span class="k">none</span><span class="p">)</span><span class="w"> </span><span class="o">%</span><span class="err">}</span>
+<span class="k">select</span><span class="w"> </span><span class="err">{{</span><span class="w"> </span><span class="k">column_name</span><span class="w"> </span><span class="err">}}</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="n">out_of_range</span>
+<span class="k">from</span><span class="w"> </span><span class="err">{{</span><span class="w"> </span><span class="n">model</span><span class="w"> </span><span class="err">}}</span>
+<span class="k">where</span><span class="w"> </span><span class="k">false</span>
+<span class="w">    </span><span class="err">{</span><span class="o">%-</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="k">min</span><span class="w"> </span><span class="k">is</span><span class="w"> </span><span class="k">not</span><span class="w"> </span><span class="k">none</span><span class="w"> </span><span class="o">%</span><span class="err">}</span><span class="w"> </span><span class="k">or</span><span class="w"> </span><span class="err">{{</span><span class="w"> </span><span class="k">column_name</span><span class="w"> </span><span class="err">}}</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="err">{{</span><span class="w"> </span><span class="k">min</span><span class="w"> </span><span class="err">}}{</span><span class="o">%</span><span class="w"> </span><span class="n">endif</span><span class="w"> </span><span class="o">%</span><span class="err">}</span>
+<span class="w">    </span><span class="err">{</span><span class="o">%-</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="k">max</span><span class="w"> </span><span class="k">is</span><span class="w"> </span><span class="k">not</span><span class="w"> </span><span class="k">none</span><span class="w"> </span><span class="o">%</span><span class="err">}</span><span class="w"> </span><span class="k">or</span><span class="w"> </span><span class="err">{{</span><span class="w"> </span><span class="k">column_name</span><span class="w"> </span><span class="err">}}</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="err">{{</span><span class="w"> </span><span class="k">max</span><span class="w"> </span><span class="err">}}{</span><span class="o">%</span><span class="w"> </span><span class="n">endif</span><span class="w"> </span><span class="o">%</span><span class="err">}</span>
+<span class="err">{</span><span class="o">%</span><span class="w"> </span><span class="n">endtest</span><span class="w"> </span><span class="o">%</span><span class="err">}</span>
+</code></pre></div>
+<p>You may remember the two readings of exactly <code>0.0</code> in <a href="../02-parquet/#inside-the-file">post 02</a>, in a column that ought to stay close to 50. A range check with a minimum of 48 is what flags those. The bounds should be set generously, because the purpose of the check is to catch a change of unit or a sentinel value (such as 0, -1 or 9999) and not to second-guess a real extreme.</p>
+<p>The fourth is <code>every_period</code>, which checks that nothing is missing. For a table that should have one row per half hour, it generates the periods that the day ought to have and fails if any of them are absent or if any exist that should not. It uses the same <code>periods_in_day()</code> macro as the models, so it expects 46 or 50 periods on the appropriate days. Gaps are the most common real fault in time-series data, and they are invisible to every check that only examines the rows which are present.</p>
+<p>The fifth is <code>refers_to</code>, which checks that a key exists in another table, for example that every site ID in the half-hourly table appears in the table of sites. When this check fails it usually means that the reference data is out of date, and not that the fact itself is wrong.</p>
+<h2 id="check-the-day-not-the-table">Check the day, not the table</h2>
+<p>By default a dbt test scans the entire table. On a table that grows every day, this means the tests become slower every day, and they also keep reporting the same bad row from last March.</p>
+<p>Since each build covers a single day, the checks ought to look at that day only. dbt allows a test to carry a <code>where</code> clause:</p>
+<div class="highlight"><span class="filename">YAML</span><pre><span></span><code><span class="nt">data_tests</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">my_project</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">+where</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;reading_date</span><span class="nv"> </span><span class="s">=</span><span class="nv"> </span><span class="s">__day__&quot;</span>
+</code></pre></div>
+<p>The <code>__day__</code> token is not part of dbt's syntax. It is a placeholder which a small macro override replaces with the day being built. (dbt wraps the table under test in a macro called <code>get_where_subquery</code>, and its documentation suggests overriding that macro for exactly this purpose.) With this in place, every check runs against one day's rows in constant time, and it only reports on what the build has just produced.</p>
+<h2 id="fail-or-warn">Fail or warn</h2>
+<p>Every test has a severity of either <code>error</code>, which stops the build along with everything downstream, or <code>warn</code>, which is only logged.</p>
+<p>It is tempting to make everything an error, but I would advise against it, because if a hard failure blocks the pipeline over something that is simply true about the world, people learn to disable the test. The rule I follow is to raise an error when the <em>structure</em> is wrong (no rows, a null in a key column, a duplicate key or a field that has vanished), since in those cases the table cannot be trusted and nothing downstream should see it. I raise a warning when a <em>value</em> is surprising, such as a number out of range or a period missing from one source, because the world is sometimes surprising, and in those cases the data should continue to flow while a person takes a look.</p>
+<div class="highlight"><span class="filename">YAML</span><pre><span></span><code><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">value</span>
+<span class="w">  </span><span class="nt">data_tests</span><span class="p">:</span>
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">in_range</span><span class="p">:</span>
+<span class="w">        </span><span class="nt">arguments</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">min</span><span class="p">:</span><span class="w"> </span><span class="nv">5000</span><span class="p p-Indicator">,</span><span class="nt"> max</span><span class="p">:</span><span class="w"> </span><span class="nv">70000</span><span class="p p-Indicator">}</span>
+<span class="w">        </span><span class="nt">config</span><span class="p">:</span>
+<span class="w">          </span><span class="nt">severity</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">warn</span>
+</code></pre></div>
+<p>A warning is only useful if somebody sees it. Mine currently go to the task log and nowhere else, which in practice means that nobody sees them, and routing them to a place where a person will look (a chat channel or a daily digest) is the part of this that I have not finished.</p>
+<h2 id="what-tests-dont-catch">What tests don't catch</h2>
+<p>Everything described above checks for things that I thought of in advance. The failure that does the most damage is the one that nobody thought of, which is typically a number that is wrong but plausible. A source might silently switch from megawatts to kilowatts in a column where both are within range, or a feed might start double-counting one category, and in both cases every check would pass.</p>
+<p>There are tools aimed at this problem, and they are worth knowing about even though my pipeline does not use any of them. Freshness checks report when the newest row is older than it should be, and dbt has this built in for sources. Anomaly detection tracks row counts, null rates and distributions for each day and raises an alert when one of them moves, which is what <em>Elementary</em> does inside dbt and what <em>Monte Carlo</em> and others sell under the name "data observability". Expectation libraries such as <em>Great Expectations</em> and <em>Soda</em> offer larger catalogues of the kind of check shown above, together with reporting. Reconciliation compares a total in gold against a figure that the source publishes itself, and when a source provides a control total of that kind, it is the best check available.</p>
+<p>There is also one inexpensive habit that is more effective than most tooling, which is to look at the data regularly. A chart of each gold column over time, glanced at once a week, will reveal problems that no assertion is going to find.</p>
+<p>To summarise, the code should be tested before it is merged and the data should be tested on every build. The edges of the system can be replaced with real implementations, such as an Iceberg catalog on local disk and a DuckDB file standing in for the lake, so that model tests run the production SQL on hand-made input, and one of those tests should always build the same day twice. A data test is a query that looks for bad rows, and the five described above cover most of what goes wrong in practice. Checks should be limited to the unit being built, with errors reserved for structural problems and warnings used for surprising values.</p>
+<p>The next and final post looks at where all of this runs, under the heading of <a href="../09-running-it/">running it</a>.</p>
+<hr>
+<p>&larr; <a href="/posts/10-data-engineering/07-serving/">07 - Serving</a> | <a href="/posts/10-data-engineering/09-running-it/">09 - Running it</a> &rarr;</p>
+</main>
+<hr>
+<footer><a href="https://github.com/jfgrea27">github</a> | <a href="https://www.linkedin.com/in/james-rea/">linkedin</a> | <a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a></footer>
+</body>
+</html>

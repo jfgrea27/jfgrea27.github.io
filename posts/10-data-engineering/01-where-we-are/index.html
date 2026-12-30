@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>01 - Where we are</title>
+<link rel="icon" href="/favicon/favicon.ico">
+<link rel="stylesheet" href="/style.css?v=5">
+<script type="module">import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs"; mermaid.initialize({startOnLoad: true});</script>
+</head>
+<body>
+<nav><a href="/">home</a> | <a href="/posts/">posts</a> | <a href="/til/">til</a> | <a href="/journey/">journey</a> | <a href="/about/">about</a></nav>
+<hr>
+<main>
+<p><a href="/posts/10-data-engineering/">&larr; Data engineering in 2026</a></p>
+<h1>01 - Where we are</h1>
+<p><small>2026-12-30</small></p>
+<p>Data engineering is the job of getting data from the place where it is produced to a place where someone can ask questions of it. That description has not changed in thirty years, although almost everything about how the job is done has.</p>
+<p>This page goes through that history fairly quickly, because the modern stack is easiest to understand as a series of reactions to what came before it, and then it lays out the stack that the rest of the series takes apart.</p>
+<table>
+<thead>
+<tr>
+<th>Section</th>
+<th>You'll learn</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#the-warehouse">The warehouse</a></td>
+<td>ETL, star schemas, and why it was built that way</td>
+</tr>
+<tr>
+<td><a href="#hadoop-and-the-data-lake">Hadoop and the data lake</a></td>
+<td>Cheap storage, and what was lost</td>
+</tr>
+<tr>
+<td><a href="#the-cloud-warehouse">The cloud warehouse</a></td>
+<td>Storage split from compute, ELT</td>
+</tr>
+<tr>
+<td><a href="#the-lakehouse">The lakehouse</a></td>
+<td>Open files, open tables, any engine</td>
+</tr>
+<tr>
+<td><a href="#what-actually-changed">What actually changed</a></td>
+<td>The four shifts worth remembering</td>
+</tr>
+<tr>
+<td><a href="#the-example">The example</a></td>
+<td>The small pipeline the later posts measure</td>
+</tr>
+</tbody>
+</table>
+<h2 id="the-warehouse">The warehouse</h2>
+<p>In the 1990s and 2000s a company typically had a set of operational databases (orders, billing, stock) and a single <strong>data warehouse</strong>, which was a large and expensive database from Oracle, Teradata or IBM that existed only so that analysts could query it.</p>
+<p>Data moved from the operational databases to the warehouse through a process called <strong>ETL</strong>, which stands for Extract, Transform, Load. Every night a tool such as Informatica or SSIS pulled the day's rows out of the operational systems, cleaned and reshaped them on a server of its own, and then loaded the result into the warehouse. The order of those three steps was a consequence of cost: the warehouse was the most expensive machine in the building, so nobody wanted to spend its capacity on cleaning, and only finished, modelled data was allowed in.</p>
+<p>The modelling usually followed Ralph Kimball's <em>The Data Warehouse Toolkit</em> (1996), which describes <strong>fact tables</strong> of events, such as a sale or a shipment, surrounded by <strong>dimension tables</strong> that describe those events, such as the customer, the product and the date. This arrangement is called a star schema, and it remains a good way to shape a table that people are going to query.</p>
+<p>The approach worked, and a great deal of it is still running today, but it had three problems that shaped everything that came afterwards. The first was cost and lock-in, because storage and compute were sold as one appliance, so storing more data meant buying more of both from the same vendor, in that vendor's format. The second was that the schema had to come first: a table had to be designed before anything could be loaded into it, which meant that a new source needed weeks of work before anyone could run the first query against it. The third was that nothing raw was kept. Because the transformation happened before the load, a bug in the transformation meant the original data was gone, and the only way to recover it was to go back to the source and hope the source still had it.</p>
+<p>That third problem comes back in <a href="../04-medallion-layers/">post 04</a>, because it turns out to be an easy mistake to repeat with modern tools.</p>
+<h2 id="hadoop-and-the-data-lake">Hadoop and the data lake</h2>
+<p>Google published its paper on the Google File System in 2003 and the one on MapReduce in 2004, and Hadoop, which appeared in 2006, was the open-source implementation of both ideas: a file system spread across many cheap machines (HDFS), and a way of running one computation across all of them.</p>
+<p>The idea that Hadoop brought to data engineering was the <strong>data lake</strong>. Storage had become cheap enough to keep everything, so people did: they put the raw files in first and worked out the schema later, at the point where the files were read. This was called <em>schema on read</em>, and it was the opposite of how the warehouse worked.</p>
+<p>Hive, which came out of Facebook in 2008, put SQL on top of this by treating a directory of files as a table and using the names of its subdirectories as partitions:</p>
+<div class="highlight"><pre><span></span><code>/warehouse/sales/year=2014/month=03/part-00000.csv
+/warehouse/sales/year=2014/month=03/part-00001.csv
+/warehouse/sales/year=2014/month=04/part-00000.csv
+</code></pre></div>
+<p>That layout is worth remembering, because it is the direct ancestor of what we use today, and so is the file format that came out of the same period, Parquet (2013, from Twitter and Cloudera), which is the subject of <a href="../02-parquet/">post 02</a>.</p>
+<p>What the lake lost was everything that a database had been providing without anyone having to think about it. A directory of files has no transactions, so a reader that arrived in the middle of a job could see half of a write, and there was nothing to stop two files in the same "table" from having different columns. On HDFS, renaming a directory was atomic, which hid some of these problems, but the same layout on S3 does not have that property, and the result was years of jobs occasionally reading corrupt or partial data. Many lakes turned into what people started calling data swamps, and on top of all that, keeping a Hadoop cluster running was a full-time job for a team.</p>
+<h2 id="the-cloud-warehouse">The cloud warehouse</h2>
+<p>Redshift (2012), BigQuery and Snowflake (generally available in 2015) took the warehouse and rebuilt it for the cloud. The important design change, which is clearest in Snowflake, was the <strong>separation of storage from compute</strong>. The data sits in object storage such as S3, while the compute is a cluster that starts when a query arrives and stops when the query finishes, so that it becomes possible to store a petabyte and pay for only an hour of compute a day.</p>
+<p>Once the warehouse was cheap and elastic, the original reason for transforming data before loading it no longer applied, and so ETL turned into <strong>ELT</strong>: the raw data is loaded first and then transformed inside the warehouse using SQL. Tools such as Fivetran and Airbyte handled the extract and load, and dbt, which appeared in 2016, handled the transform and brought software engineering habits with it, such as keeping SQL in git, writing tests and declaring dependencies between models. This combination came to be called the <em>modern data stack</em>.</p>
+<p>It was a large improvement, and for many companies it is still the right answer. The complaints about it were mostly about the bill, and about the fact that the data was still held inside one vendor's product: your tables lived in Snowflake's format, could be read only by Snowflake's engine, and were charged at Snowflake's price per query.</p>
+<h2 id="the-lakehouse">The lakehouse</h2>
+<p>The lakehouse joins the two previous ideas together by keeping the files in object storage, as the lake did, while adding the guarantees of a warehouse on top of them. The name comes from a <a href="https://www.cidrdb.org/cidr2021/papers/cidr2021_paper17.pdf">2021 paper</a> written by the founders of Databricks.</p>
+<p>The piece that had been missing was the <strong>table format</strong>. Netflix built Iceberg, Databricks built Delta Lake and Uber built Hudi, and all three were built for the same reason, which was to make a pile of Parquet files in S3 behave like a single table with atomic commits, a schema that can change over time and a history of previous versions. <a href="../03-iceberg/">Post 03</a> explains how that works.</p>
+<p>The resulting stack looks like this:</p>
+<pre class="mermaid">
+flowchart TB
+    E[&quot;Engines: DuckDB, Spark, Trino, Snowflake, Polars...&quot;]
+    C[&quot;Catalog: which tables exist, and where each one&#x27;s current metadata is&quot;]
+    T[&quot;Table format (Iceberg): which files make up a table, right now&quot;]
+    F[&quot;File format (Parquet): columns, compressed, with statistics&quot;]
+    S[&quot;Object storage (S3): bytes&quot;]
+    E --&gt; C --&gt; T --&gt; F --&gt; S
+</pre>
+
+<p>Every layer in that diagram is an open specification, which means that any one of them can be swapped without touching the others. A Python script can write a table with PyIceberg and DuckDB can read it a moment later, even though neither program knows that the other exists, because the only thing they need to agree on is the format.</p>
+<p>For a few years there was a real contest between Iceberg and Delta Lake, and it effectively ended in the summer of 2024, when Databricks bought Tabular (the company founded by the people who created Iceberg) and Snowflake open-sourced an Iceberg catalog in the same week. Since then AWS has built Iceberg tables into S3 itself and every engine of any significance reads the format, so the competition has moved up a layer to the catalogs.</p>
+<h2 id="what-actually-changed">What actually changed</h2>
+<p>If I had to reduce the history above to the changes that matter most, I would pick four.</p>
+<p>The first is that <strong>storage and compute came apart</strong>, initially inside the cloud warehouses and later completely. The data is now a set of files in a bucket that you own, and the compute is whatever you choose to point at those files.</p>
+<p>The second is that <strong>the formats are open</strong>, with Parquet for files and Iceberg for tables, which means the data outlives the tool that wrote it. Changing the engine has become a matter of configuration, whereas changing a warehouse used to be a migration project that took months.</p>
+<p>The third is that <strong>the engine became a library</strong>, which is the most recent shift and the one I find most interesting. DuckDB is an analytical database that runs inside your own process in the way SQLite does, so there is no server to run: after <code>pip install duckdb</code> you can query Parquet files in S3 from a laptop, a CI job or an Airflow task. Polars and DataFusion follow the same idea.</p>
+<blockquote>
+<p><strong>Gotcha: when the data does not fit on one computer.</strong> There are three cases, and an in-process engine only fails in the last one.</p>
+<ol>
+<li><strong>The table is bigger than memory.</strong> This is fine, because the engine streams data through in small batches, reads only the columns it needs from S3, and spills to disk when it has to.</li>
+<li><strong>The total workload is big, but it splits into pieces.</strong> This is also fine, because many small processes can run side by side, for example one build per day.</li>
+<li><strong>A single query needs more than one machine,</strong> such as a join between two multi-terabyte tables. This needs a distributed engine: <strong>Spark</strong> for long, heavy batch jobs, <strong>Trino</strong> for fast interactive SQL on a cluster you run yourself, or <strong>Snowflake</strong> and <strong>BigQuery</strong> if you would rather pay for a managed warehouse.</li>
+</ol>
+<p>Because the tables are Iceberg, all of these engines can read the same data, so you can keep the small engine for most jobs and use a distributed one only where it is needed. <a href="../05-dbt-and-duckdb/#why-not-spark">Post 05</a> has more on the limits.</p>
+</blockquote>
+<p>The fourth is the recognition that <strong>most data is not big</strong>. Jordan Tigani, who helped to build BigQuery, wrote <a href="https://motherduck.com/blog/big-data-is-dead/"><em>Big Data is Dead</em></a> in 2023 and backed it with numbers showing that most companies have less data than they think and that most queries only touch the recent part of it. A modern laptop has more memory than a Hadoop node had in 2012, so although the distributed systems we built for scale are still needed at the top end, they are more than nearly everyone else requires.</p>
+<p>Taken together, the third and fourth changes give the thesis of this series, which is that the modern data stack now fits on a laptop. The architecture that a large company runs (object storage, Iceberg, a catalog, dbt and an orchestrator) works at small scale with nothing bigger than a few containers.</p>
+<p>It is also worth saying what did not change. Kimball's modelling advice still holds, and pipelines still fail at three in the morning for the same reasons they always did, because a source changed its format, or a job ran twice, or a day was skipped. A large part of this series is about those problems, since the tools have improved a good deal more than the problems have.</p>
+<h2 id="the-example">The example</h2>
+<p>A series like this needs something concrete to measure, so the numbers and output in the later posts come from a small pipeline that I built on this stack. It pulls time-series data from a handful of public APIs once a day and builds tables for a dashboard and for training models. What the data is about does not matter for our purposes, but it does matter that the data misbehaves in the same ways that real sources tend to:</p>
+<ul>
+<li><strong>Days are local.</strong> The source reports by business day in its own time zone, which means that twice a year a "day" is 23 or 25 hours long.</li>
+<li><strong>Data is revised.</strong> Whatever was loaded yesterday may be different tomorrow, and this can go on for weeks afterwards.</li>
+<li><strong>Some data is late.</strong> One of the feeds is published more than a week after the day it describes.</li>
+<li><strong>The API repeats itself.</strong> A request for one day will occasionally return the same row twice, or include a row that belongs to the neighbouring day.</li>
+</ul>
+<p>Any pipeline that reads from systems it does not control will run into all four of these sooner or later.</p>
+<p>The pipeline, from the sources through to the gold tables and the things that consume them, looks like this:</p>
+<pre class="mermaid">
+flowchart LR
+    A[Source APIs] --&gt;|Python, daily| B[(bronze&lt;br&gt;raw JSON)]
+    B --&gt;|dbt on DuckDB| S[(silver&lt;br&gt;typed, de-duplicated)]
+    S --&gt;|dbt on DuckDB| G[(gold&lt;br&gt;joined, aggregated)]
+    G --&gt; U
+    subgraph U [Consumers]
+        direction TB
+        AN[Analytics]
+        ML[Machine learning / AI]
+    end
+</pre>
+
+<p>The table below shows what each part runs on, and it doubles as the plan for the rest of the series:</p>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Tool</th>
+<th>Post</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Files</td>
+<td>Parquet</td>
+<td><a href="../02-parquet/">02</a></td>
+</tr>
+<tr>
+<td>Tables and catalog</td>
+<td>Iceberg, with a REST catalog</td>
+<td><a href="../03-iceberg/">03</a></td>
+</tr>
+<tr>
+<td>Layers</td>
+<td>Bronze, silver, gold</td>
+<td><a href="../04-medallion-layers/">04</a></td>
+</tr>
+<tr>
+<td>Transformation</td>
+<td>dbt on DuckDB</td>
+<td><a href="../05-dbt-and-duckdb/">05</a></td>
+</tr>
+<tr>
+<td>Orchestration</td>
+<td>Airflow</td>
+<td><a href="../06-orchestration/">06</a></td>
+</tr>
+<tr>
+<td>Serving</td>
+<td>Postgres</td>
+<td><a href="../07-serving/">07</a></td>
+</tr>
+<tr>
+<td>Tests</td>
+<td>pytest, dbt data tests</td>
+<td><a href="../08-testing/">08</a></td>
+</tr>
+<tr>
+<td>Deployment</td>
+<td>Kubernetes, GitOps, self-hosted S3</td>
+<td><a href="../09-running-it/">09</a></td>
+</tr>
+</tbody>
+</table>
+<p>It is a small system, in which four weeks of data across every table comes to 33 MB in the bucket, and I chose that size deliberately. Nothing in the architecture would need to change at a thousand times the volume apart from replacing DuckDB with a distributed engine, and because the formats are open, that replacement would not involve touching the data.</p>
+<p>The next post starts at the bottom of the stack with <a href="../02-parquet/">Parquet</a>, the file format that everything else sits on.</p>
+<hr>
+<p>&larr; <a href="/posts/10-data-engineering/">Data engineering in 2026</a> | <a href="/posts/10-data-engineering/02-parquet/">02 - Parquet</a> &rarr;</p>
+</main>
+<hr>
+<footer><a href="https://github.com/jfgrea27">github</a> | <a href="https://www.linkedin.com/in/james-rea/">linkedin</a> | <a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a></footer>
+</body>
+</html>
