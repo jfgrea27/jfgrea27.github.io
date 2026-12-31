@@ -394,10 +394,10 @@ Each field is there for a reason:
 - **`ack`**: "I have every byte before this one". It's only meaningful once the `ACK` flag is set, from the SYN-ACK onwards.
 - **`window`**: how many more bytes the sender can accept right now (flow control).
 - **The options**, which are only allowed on the SYN:
-  - **`mss 1460`**: the largest segment we can receive. That's the 1500-byte Ethernet MTU, minus 20 bytes of IP and 20 of TCP.
-  - **`wscale 7`**: multiply every later window value by 2^7. The window field is 16 bits, so 64 KB at most, which is too small for fast networks. The server's later `win 4096` really means 4096 × 128 = **512 KB**.
-  - **`sack permitted`**: allows selective acknowledgements ("I'm missing bytes X–Y but have everything after"), so a single loss doesn't force a resend of the whole window.
-  - **`timestamps`**: for measuring round-trip time, and for protecting against wrapped sequence numbers on very fast links.
+    - **`mss 1460`**: the largest segment we can receive. That's the 1500-byte Ethernet MTU, minus 20 bytes of IP and 20 of TCP.
+    - **`wscale 7`**: multiply every later window value by 2^7. The window field is 16 bits, so 64 KB at most, which is too small for fast networks. The server's later `win 4096` really means 4096 × 128 = **512 KB**.
+    - **`sack permitted`**: allows selective acknowledgements ("I'm missing bytes X–Y but have everything after"), so a single loss doesn't force a resend of the whole window.
+    - **`timestamps`**: for measuring round-trip time, and for protecting against wrapped sequence numbers on very fast links.
 
 Parsing the fixed part of the header follows the RFC 9293 diagram field by field:
 

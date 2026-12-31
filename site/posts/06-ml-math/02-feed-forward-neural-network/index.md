@@ -2,7 +2,7 @@
 title: "02 - Feed-forward Neural Network"
 author: "James"
 date: "2026-01-31"
-summary: "A simple neural netwrok."
+summary: "A simple neural network."
 tags: ["math", "ai"]
 draft: false
 hideHeader: true
@@ -15,11 +15,9 @@ This article will explain the architecture of a simple Feed-forward Neural Netwo
 
 ## A simple perceptron
 
-Neural networks are not new. Back in the 1950s, scientists were already researching **perceptrons**. A perceptron is a function that takes in an input vector, applies a higher order linear transformation to explore hidden dimensions, an activation function to fit complex relationship in the higher order space.
+Neural networks are not new. Back in the 1950s, scientists were already researching **perceptrons**. A perceptron is a function that takes in an input vector, applies a higher order linear transformation to explore hidden dimensions, an activation function to fit complex relationships in the higher order space.
 
 Like other optimization problems, we can then use a loss function to compare the result of the perceptron with the expected value.
-
-To illustrate this, lets look at
 
 ## A brief description of Neural Networks
 
@@ -38,7 +36,7 @@ The following illustrates the above process:
 
 <img src="forward-pass.gif" alt="Forward pass for FFNN" />
 
-<img src="back-propagation.gif" alt="Backward propagation for FNN" />
+<img src="back-propagation.gif" alt="Backward propagation for FFNN" />
 
 The following hyper-parameters are required for building a FFNN:
 
@@ -48,7 +46,7 @@ The following hyper-parameters are required for building a FFNN:
 
 ## Derivations
 
-There are two equation to remember when dealing with neural networks is
+There are two equations to remember when dealing with neural networks.
 
 Linear transformation:
 
@@ -102,11 +100,9 @@ $$
 
 We then apply some cost function (e.g. **MSE** or **Cross Entropy**).
 
-## Geometric intuition behind neural networks
+## Backpropagation
 
-## Backprogagation
-
-The Loss function (here we are using MSE) but there are other loss functions is a function of the following form
+The loss function (here we use MSE, but there are others) compares our estimate with the expected value.
 
 Given that our resultant estimation is defined in terms of $W^n$ weights and $b^n$ biases, we can write $\hat{y}$ as follows:
 
@@ -116,7 +112,7 @@ $$
 \end{equation}
 $$
 
-where $F$ represent the forward propagation with linear transformation and activation function explained above.
+where $F$ represents the forward propagation with linear transformation and activation function explained above.
 
 We can now use a loss function (here MSE) for instance:
 

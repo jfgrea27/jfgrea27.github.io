@@ -2,9 +2,9 @@
 title: "Kafka: a practical exploration"
 author: "James"
 date: "2025-11-29"
-summary: "Exploration of Kafka configurations."
+summary: "Kafka patterns through practical experiments: partitions, ordering, throughput and delivery semantics."
 hideBackToTop: true
-tags: ["algorithms", "data-structures"]
+tags: ["kafka", "streaming", "java"]
 draft: false
 hideHeader: true
 math: false
@@ -12,15 +12,15 @@ math: false
 
 [Apache Kafka](https://kafka.apache.org/) has become the _de facto_ event streaming and processing platform in the industry.
 
-This set of articles explores Kafka through practical experiments, both as a learning tool as well as a resource for anyone who land on this side. All the code can be found in my [kafka-patterns](https://github.com/jfgrea27/kafka-patterns) repository. This article will only show the screen recordings of the experiments, but you can ofcourse look at the code directly for each example by looking at the repository. The code is written in Java, the prefered language for Kafka applicatoins.
+This set of articles explores Kafka through practical experiments, both as a learning tool as well as a resource for anyone who lands on this site. All the code can be found in my [kafka-patterns](https://github.com/jfgrea27/kafka-patterns) repository. This article will only show the screen recordings of the experiments, but you can of course look at the code directly for each example by looking at the repository. The code is written in Java, the preferred language for Kafka applications.
 
 ## Kafka in one paragraph
 
 Kafka is an event streaming platform and stream processing platform.
 
-In short, messages are send by producers to a topic in the Kafka cluster. The leader broker in the topic's replica set will save the message and replicate the data across the replicas. Ordering of messages in topics is not guaranteed, however, topics have partitions, where the ordering of message consumption in given partition in topic is guaranteed. Consumers are organised in consumer groups per topic. Each consumer in consumer group can be assigned one or more partitions to process. Consumers commit offsets to store their current progress in processing the messages.
+In short, messages are sent by producers to a topic in the Kafka cluster. The leader broker in the topic's replica set will save the message and replicate the data across the replicas. Ordering of messages in topics is not guaranteed, however, topics have partitions, where the ordering of message consumption in a given partition is guaranteed. Consumers are organised in consumer groups per topic. Each consumer in consumer group can be assigned one or more partitions to process. Consumers commit offsets to store their current progress in processing the messages.
 
-Please refer to [Terminology](#terminology) for a quick summary of the nomeclature, or the Kafka documentation for more details.
+Please refer to [Terminology](#terminology) for a quick summary of the nomenclature, or the Kafka documentation for more details.
 
 ## Kafka patterns
 
@@ -53,13 +53,13 @@ We can define a `Partitioner` class that will generate a partition key for a giv
 
 <video src="02-partition-producer-consumer/demo.mp4" controls title="Example of partitioned topics"></video>
 
-As you can see, consumer consuming from partition 0 (top left) will receive all the message, whilst consumer consuming from partition 1 (bottom left) will receive none of the messages. This shows that consumers that subscribed to a specific partition will only read messages on that partition.
+As you can see, consumer consuming from partition 0 (top left) will receive all the messages, whilst consumer consuming from partition 1 (bottom left) will receive none of the messages. This shows that consumers subscribed to a specific partition will only read messages on that partition.
 
 ### 03 - Ordering of messages in partition
 
-As explained in [background](#kafka-in-one-paragraph) section, messages are not guaranteed to be consumed in the right order in a given topic, but ordering is guaranteed in a partition in a topic is guaranteed.
+As explained in the [background](#kafka-in-one-paragraph) section, messages are not guaranteed to be consumed in the right order in a given topic, but ordering is guaranteed within a partition.
 
-We will use the same `Partitioner` class in [02 topic partition in producer & consumer](#02---partition-producer--consumer), but this time have the producer publish to both partitions. You should see that the ordering of the messages is preserved in each partition, namely, the monotonically incresing, although, a give partition may consume newer messages that were sent after messages in other partitions.
+We will use the same `Partitioner` class in [02 topic partition in producer & consumer](#02---partition-producer--consumer), but this time have the producer publish to both partitions. You should see that the ordering of the messages is preserved in each partition, namely, the numbers increase monotonically, although a given partition may consume newer messages that were sent after messages in other partitions.
 
 ### 04 - Partition vs {throughput,parallelism,scaling}
 
@@ -71,16 +71,16 @@ Tweaking the partition count per topic impacts throughput and parallelism
 Too many partitions can cause severe issues, including:
 
 - Resource intensive on brokers: each partition requires resources (CPU, memory, IO, etc.).
-- Failover slows: rebalancing load (e.g. consumer failure) take more time since Kafka coordinator needs to reallocate all partitions across replicas.
+- Slower failover: rebalancing load (e.g. consumer failure) takes more time since Kafka coordinator needs to reallocate all partitions across replicas.
 
-From the consumer's perspective, if a topic has several partitions spread across several brokers, the throughput is larger since the read load on the brokers wil be spread across the brokers.
+From the consumer's perspective, if a topic has several partitions spread across several brokers, the throughput is larger since the read load on the brokers will be spread across the brokers.
 From the producer's perspective, if a topic has several partitions spread across several brokers, the throughput is larger since the write load on the brokers will be spread across the brokers.
 
 Overall the right level of partitioning is required to maximise scalability and speed of the Kafka application.
 
-Below, we will run experiments with 1, 10 and 1000 partition(s) size topics, where a producer will publish as many messages as possible to the topic and then measure _consumer lag_. Consumer lag, the number of messages behind those published to partition, indicates whether consumers are keeping up producers. The consumers in this experiment will only run for 10 seconds from when their consume their first message.
+Below, we will run experiments with 1, 10 and 1000 partition(s) size topics, where a producer will publish as many messages as possible to the topic and then measure _consumer lag_. Consumer lag, the number of messages behind those published to partition, indicates whether consumers are keeping up with producers. The consumers in this experiment will only run for 10 seconds from when they consume their first message.
 
-We would expect that larger partition will reduce consumer lags.
+We would expect that larger partition counts will reduce consumer lag.
 
 Here are the [results](04-partitions-vs-throughput/results.csv) for each partition count:
 
@@ -106,9 +106,9 @@ As described in [delivery semantics](#delivery-semantics), there are 3 kinds of 
 
 In this section, we will look at delivery semantics from the perspective of the producer.
 
-_At-leace-once_
+_At-least-once_
 
-The setup up for at-least-once semantic is as follows:
+The setup for at-least-once semantic is as follows:
 
 ```
 # producer setup
@@ -154,21 +154,21 @@ Here we see that Kafka requires a transaction to apply exactly-once delivery sem
 
 <video src="05-producer-delivery-semantics/exactly-once-demo.mp4" controls title="Exactly-once delivery demo"></video>
 
-As you can see, no message is dropped/delivered twice, regardless of the send/ack dropage simulated via toxiproxy.
+As you can see, no message is dropped/delivered twice, regardless of the send/ack dropping simulated via toxiproxy.
 
 Overall, this shows that different settings will impact delivery semantics. It is worth noting that depending on the application, a certain delivery semantic might be more suited. For example, low latency events like view clicks on a video most will probably not require accurate aggregate value, and so at-most-once delivery semantic is useful. Conversely, data analytics pipelines where crucial duplicate results can be cleaned up async will require at-least-once delivery semantics and finally exactly-once delivery semantics might be required in crucial cases such as financial transactions, where dropped or duplicate messages can be very costly. You must decide which delivery semantic makes most sense given the context.
 
 At-most-once has the lowest overheads since no ack is required.
-At least-once will require some acknowledgments, which increases overheads.
+At-least-once will require some acknowledgments, which increases overheads.
 Exactly-once will require the most overhead since a transaction, idempotency, retries and acks are all required. This will have performance impacts, but are worth the trade off in crucial contexts.
 
 ### 06 - Consumer delivery semantics
 
-Consumers commit their progress as [offset](#offset). This offset dictates whether a given user has consumed the message. Crucially, how the application commits this offset will impact the delivery semantic from the consumer's perspective. There are 3 cases:
+Consumers commit their progress as [offset](#offset). This offset dictates whether a given consumer has consumed the message. Crucially, how the application commits this offset will impact the delivery semantic from the consumer's perspective. There are 3 cases:
 
 - At-most-once: Consumer will read the message, commit message consumed and then process it. If the consumer fails during processing, the consumer won't consume the message again when back up.
 - At-least-once: Consumer will read the message, process it and then commit message consumed. If the consumer fails just after processing, the consumer will consume the message again since the offset was not committed.
-- Exactly-once: Consumer will messages that have been committed in the transaction `read_committed`.
+- Exactly-once: Consumer will only read messages that have been committed in the transaction `read_committed`.
 
 We will explore 3 demos for each case:
 
@@ -190,7 +190,7 @@ As you can see, the consumer fails on every odd message, and it doesn't retry si
 
 _At-least-once_
 
-Here is the setup for at-most-once:
+Here is the setup for at-least-once:
 
 ```
 # consumer config
@@ -239,17 +239,17 @@ A replication of a Kafka Broker.
 
 ### _Delivery Semantics_
 
-Delivery semantics describes what guarantees a sender/receiver has when sending/receiver a record in Kafka.
+Delivery semantics describes what guarantees a sender/receiver has when sending/receiving a record in Kafka.
 
 Delivery semantics can be analysed from both the producer and consumer's perspective.
 
 There are 3 kinds of delivery semantics:
 
 - At-least-once semantic: messages are produced/consumed at least once, meaning duplicates sends/reads are possible.
-  - Producer: Retries>0, Acknowledgement of message delivery to all brokers is expected from producer. Loss of ack might lead to duplicate message sent.
-  - Consumer: If producer sends duplicates, consumer will consume more than once.
+    - Producer: Retries>0, Acknowledgement of message delivery to all brokers is expected from producer. Loss of ack might lead to duplicate message sent.
+    - Consumer: If producer sends duplicates, consumer will consume more than once.
 - At-most-once semantic: messages are produced/consumed at most once, meaning message might be read/send.
-  - Producer: Retries=0, Acknowledgement of message delivery to all brokers is not expected from producer. If producer fails before leader ack, then no retry -> loss message.
+    - Producer: Retries=0, Acknowledgement of message delivery to all brokers is not expected from producer. If producer fails before leader ack, then no retry -> loss message.
 - Exactly-once semantic: messages are produced/consumed exactly once.
-  - Producer: Idempotent producer - same messages to partition on topic will be deduplicated.
-  - Consumer: Complex set up, requires Kafka transactions (`isolation.level=read_committed`).
+    - Producer: Idempotent producer - same messages to partition on topic will be deduplicated.
+    - Consumer: Complex set up, requires Kafka transactions (`isolation.level=read_committed`).

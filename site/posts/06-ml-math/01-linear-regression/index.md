@@ -32,17 +32,17 @@ This is illustrated in the following animation:
 
 So to find the line of best fit, we need to determine the optimum values for $\theta_{0},  \theta_{1}$.
 
-Geometricaly, as noted by the yellow lines, the line of best fit actually as the smallest distance between the line and $Y$ coordinate.
+Geometrically, as noted by the yellow lines, the line of best fit actually has the smallest distance between the line and $Y$ coordinate.
 
 <img src="y-distance.gif" alt="Distance between observed y and hypothesis" />
 
 Hence, if we try to reduce that distance, we will get the line of best fit.
 
-For each $y_{i} \in Y$, the distance between $y_{i} - \hat{y{i}}$ can either be negative or positive. We can square the distance so that we always have a positive distance. This will prevent negative distances cancelling out the work of reducing the parameters $\theta_{0},  \theta_{1}$.
+For each $y_{i} \in Y$, the distance between $y_{i} - \hat{y_{i}}$ can either be negative or positive. We can square the distance so that we always have a positive distance. This will prevent negative distances cancelling out the work of reducing the parameters $\theta_{0},  \theta_{1}$.
 
 ## Mean Square Error
 
-Thus, what we are trying to do is find the smallest average of all the distances $y_{i} - \hat{y_{i}}$. This is know as the **Mean Square Error**.
+Thus, what we are trying to do is find the smallest average of all the distances $y_{i} - \hat{y_{i}}$. This is known as the **Mean Square Error**.
 
 More formally, we can write:
 
@@ -73,7 +73,7 @@ If we were to plot a 3-D graph of $f: (\theta_{0}, \theta_{1}) \rightarrow J(\th
 
 <img src="cost-surface.gif" alt="A plot of cost function" />
 
-This 3-D parabolic surface has a clear minima. This minima represents the the lowest cost (z-axis).
+This 3-D parabolic surface has a clear minimum. This minimum represents the lowest cost (z-axis).
 
 Suppose we start with arbitrary point on the surface, then we would try to iterate moving towards the minima of the surface as illustrated. This is known as **Gradient Descent** and is a very common technique in optimization to determine best solutions to cost functions.
 
@@ -112,7 +112,7 @@ $$
 
 as defined in (2).
 
-Let $u =\frac{1}{m}\sum_{i=1}^{m}(Y - \theta_{1}X + \theta_{0})$, and so $\frac{\partial{u}}{\partial{\theta_{0}}} = -1$, then by the **Chain Rule**:
+Let $u =\frac{1}{m}\sum_{i=1}^{m}(Y - (\theta_{1}X + \theta_{0}))$, and so $\frac{\partial{u}}{\partial{\theta_{0}}} = -1$, then by the **Chain Rule**:
 
 $$
 \frac{\partial{\frac{1}{m}\sum_{i=1}^{m}(Y - (\theta_{1}X + \theta_{0}))^2}}{\partial{\theta_{0}}} = \frac{\partial{J(u)}}{\partial{u}} . \frac{\partial{u}}{\theta_{0}} = \frac{1}{m}2mu . -1 = -2u
@@ -128,7 +128,7 @@ $$
 \end{equation}
 $$
 
-Similarly for $\theta{1}$:
+Similarly for $\theta_{1}$:
 
 $$
 \frac{\partial{J(\theta_{0}, \theta_{1})}}{\partial{\theta_{1}}} = \frac{\partial{\frac{1}{m}\sum_{i=1}^{m}(Y - (\theta_{1}X + \theta_{0}))^2}}{\partial{\theta_{1}}}
@@ -136,7 +136,7 @@ $$
 
 as defined in (2).
 
-Let $u =\frac{1}{m}\sum_{i=1}^{m}(Y - \theta_{1}X + \theta_{0})$, and so $\frac{\partial{u}}{\partial{\theta_{1}}} = -X$, then by the **Chain Rule**:
+Let $u =\frac{1}{m}\sum_{i=1}^{m}(Y - (\theta_{1}X + \theta_{0}))$, and so $\frac{\partial{u}}{\partial{\theta_{1}}} = -X$, then by the **Chain Rule**:
 
 $$
 \frac{\partial{\frac{1}{m}\sum_{i=1}^{m}(Y - (\theta_{1}X + \theta_{0}))^2}}{\partial{\theta_{1}}} = \frac{\partial{J(u)}}{\partial{u}} . \frac{\partial{u}}{\theta_{1}} = \frac{1}{m}2mu . -X = -2uX
@@ -156,13 +156,13 @@ Therefore, overall we have the following:
 
 $$
 \begin{equation}
-\theta_{0}^k = \theta_{0}^{k-1} - \alpha\frac{-2}{m}\sum_{i=1}^{m}(Y - \theta_{1}X + \theta_{0})
+\theta_{0}^k = \theta_{0}^{k-1} - \alpha\frac{-2}{m}\sum_{i=1}^{m}(Y - (\theta_{1}X + \theta_{0}))
 \end{equation}
 $$
 
 $$
 \begin{equation}
-\theta_{1}^k = \theta_{1}^{k-1} - \alpha\frac{-2}{m}\sum_{i=1}^{m}(Y - \theta_{1}X + \theta_{0})* X
+\theta_{1}^k = \theta_{1}^{k-1} - \alpha\frac{-2}{m}\sum_{i=1}^{m}(Y - (\theta_{1}X + \theta_{0}))* X
 \end{equation}
 $$
 
@@ -170,7 +170,7 @@ Since $\alpha$ is arbitrary, we can omit the $\frac{2}{m}$.
 
 ## Code
 
-Let's look at a real example in `Python`. We will look at at [Salary Dataset](https://www.kaggle.com/datasets/abhishek14398/salary-dataset-simple-linear-regression) from kaggle.com.
+Let's look at a real example in `Python`. We will look at the [Salary Dataset](https://www.kaggle.com/datasets/abhishek14398/salary-dataset-simple-linear-regression) from kaggle.com.
 
 For this, you will require
 
@@ -252,7 +252,7 @@ So there you have it, linear regression explained from first principles!
 
 It is worth mentioning that choosing a right **learning rate** $\alpha$ is crucial to help performance.
 
-A too small will take too long, a too big may oscillate or diverge (miss the minima completely). The following is a rule of thumb:
+Too small a rate will take too long, too big may oscillate or diverge (miss the minima completely). The following is a rule of thumb:
 
 | Learning rate            | Behavior                   |
 | ------------------------ | -------------------------- |

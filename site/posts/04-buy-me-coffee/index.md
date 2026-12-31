@@ -137,8 +137,8 @@ flowchart LR
     D -->|Real-time UPDATE| F
     G -->|GET metrics| F
 
-    style B fill:#90EE90
-    style C fill:#FFB6C1
+    style B fill:#e6f4ea,stroke:#188038,color:#1a1a1a
+    style C fill:#fce8e6,stroke:#c5221f,color:#1a1a1a
 ```
 
 ### The Magic of Redis Streams
@@ -268,10 +268,10 @@ flowchart TB
     E2 -->|Sink| G
     H --> G
 
-    style C fill:#FFD700
-    style D fill:#FF6347
-    style E1 fill:#FF6347
-    style E2 fill:#FF6347
+    style C fill:#fef7e0,stroke:#b06000,color:#1a1a1a
+    style D fill:#fce8e6,stroke:#c5221f,color:#1a1a1a
+    style E1 fill:#fce8e6,stroke:#c5221f,color:#1a1a1a
+    style E2 fill:#fce8e6,stroke:#c5221f,color:#1a1a1a
 ```
 
 ### Why Kafka?
