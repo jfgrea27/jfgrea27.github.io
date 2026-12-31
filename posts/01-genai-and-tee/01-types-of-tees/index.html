@@ -96,7 +96,7 @@ As we have seen in <a href="#intel-sgx">Intel SGX</a>, the memory limitations of
 <p>The smaller the TCB, the less must be trusted to be secure, hence better security.</p>
 <p>In the context of TEEs, the TCB varies depending on the type of TEE. For instance, in Intel's SGX, the TCB is very small including CPU, enclave runtime and enclave code, whilst for AMD SEV-SNP, the TCB is larger since the entire guest OS must be trusted.</p>
 <p>Smaller TCB might not always make sense, especially if your application has a significant memory footprint. Please read <a href="#the-tee-zoo">The TEE Zoo</a> for details on this.</p>
-<h3 id="remove-attestation">Remove Attestation</h3>
+<h3 id="remote-attestation">Remote Attestation</h3>
 <p>Remote attestation is a security mechanism that lets one computer (the <em>verifier</em>) cryptographically prove that another computer (the <em>prover</em>) is running <strong>specifc, untamptered software on genuine trusted hardware</strong>.</p>
 <p>Attestation works as follows:</p>
 <ul>
