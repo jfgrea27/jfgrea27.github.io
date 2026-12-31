@@ -3,77 +3,93 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Today I Learnt</title>
+<title>Today I Learnt | James Rea</title>
+<meta name="description" content="A running log of things I learn day to day.">
+<link rel="canonical" href="https://jfgrea27.github.io/til/">
+<meta property="og:site_name" content="James Rea">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Today I Learnt">
+<meta property="og:description" content="A running log of things I learn day to day.">
+<meta property="og:url" content="https://jfgrea27.github.io/til/">
+<meta property="og:image" content="https://jfgrea27.github.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+// Light or dark: the reader's saved choice, otherwise their device setting.
+const device = matchMedia("(prefers-color-scheme: dark)");
+const saved = () => { try { return localStorage.getItem("theme"); } catch { return null; } };
+const theme = () => saved() || (device.matches ? "dark" : "light");
+const root = document.documentElement;
+root.dataset.theme = theme();
+</script>
 <link rel="icon" href="/favicon/favicon.ico">
-<link rel="stylesheet" href="/style.css?v=5">
+<link rel="alternate" type="application/rss+xml" title="James Rea" href="/feed.xml">
+<link rel="preload" href="/fonts/JetBrainsMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css?v=13">
 
 </head>
 <body>
-<nav><a href="/">home</a> | <a href="/posts/">posts</a> | <a href="/til/">til</a> | <a href="/journey/">journey</a> | <a href="/about/">about</a></nav>
-<hr>
+<nav><a href="/"><img src="/favicon/favicon.ico" alt="" width="40" height="40">James Rea</a><a href="/posts/">posts</a><a href="/til/">til</a><a href="/projects/">projects</a><a href="/talks/">talks</a><a href="/papers/">papers</a><a href="/about/">about</a><button id="theme" type="button" role="switch" aria-label="Dark mode" title="Light or dark" hidden><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button></nav>
+<script>
+const button = document.getElementById("theme");
+function show(next) {
+  // Diagrams are drawn in one set of colours, so pages that have them reload to redraw.
+  if (next !== root.dataset.theme && document.querySelector("pre.mermaid")) return location.reload();
+  root.dataset.theme = next;
+  button.setAttribute("aria-checked", next === "dark");
+}
+button.hidden = false;
+show(theme());
+button.addEventListener("click", () => {
+  const next = root.dataset.theme === "dark" ? "light" : "dark";
+  try { localStorage.setItem("theme", next); } catch { root.dataset.theme = next; }
+  show(next);
+});
+device.addEventListener("change", () => show(theme()));
+</script>
 <main>
 <h1>Today I Learnt</h1>
-<p><small>2025-11-29</small></p>
-<p>A running log of things I learn day today, whatever day.</p>
+<p>A running log of things I learn day to day, whatever the day.</p>
 <hr />
-<h2 id="2025-11-29">2025-11-29</h2>
-<p>Generally, in a CI/CD pipeline, <em>it is better to make the CI do the heavy lifting (artifact creations) than the CD</em>.</p>
-<p>Longer CD tasks will make rollbacks less easy, which isn't really desired.</p>
-<hr />
-<h2 id="2026-01-20">2026-01-20</h2>
-<p>Notes taken from reading chapters 1/2 of <a href="https://learning.oreilly.com/library/view/deciphering-data-architectures/9781098150754/">Deciphering Data Architectures</a> by James Serra.</p>
-<h3 id="what-is-big-data">What is Big Data?</h3>
-<p>Big Data is <strong>all the data</strong> you can think of in your org. (Enterprise Resource Planning (ERP), Customer Relationship Management (CRM), etc.).</p>
-<p>There are 6 characteristics of Big Data</p>
+<h2 id="2026-12-31">2026-12-31</h2>
+<p>Data engineering has moved in three ways:</p>
 <ul>
-<li>Volume - how much there is.</li>
-<li>Variety - type of data (XML, JSON, etc.).</li>
-<li>Velocity - how quickly is it generated.</li>
-<li>Veracity - how valid is it.</li>
-<li>Variability - how variable is it.</li>
-<li>Value - how much value does it have.</li>
+<li><strong>Storage and compute are separate.</strong><ul>
+<li>Before: Hadoop ran both on the same machines, so you scaled both together.</li>
+<li>Now: data sits in object storage (e.g. S3) and compute runs on top, only when needed.</li>
 </ul>
-<p>Each company is on a journey towards <strong>data maturity</strong>.</p>
-<h3 id="types-of-data-architectures">Types of Data Architectures</h3>
-<ol>
-<li>Relational databases (SQL). Good for OLTP, bad for anlytics.</li>
-<li>Relational Data Warehouse (RDW)
-   - Data processing + data storage
-   - Relational, schema-on-write, the data is schematised when writing it.
-   - Data in relational db is copied in RDW.
-   - Not optimized for large amounts of data</li>
-<li><strong>Data Lake</strong>
-   - Only a storage (objects, e.g. Hadoop's HDFS)
-   - Think of it as a file system
-   - Schema-on-read, data is unstructured in write
-   - Limited scalability.
-   - Ease of write (compared to RDW), but hard of use since no schema.</li>
-<li><strong>Modern Data Warehouse</strong>
-   - Combination of 2 and 3.</li>
-<li><strong>Data Fabric</strong>
-   - Think 4 but with more bells and whistles (APIs, metadata, etc.)</li>
-<li><strong>Data Lakehouse</strong>
-   - Get rid of the relational part of a <strong>Modern Data Warehouse</strong>, but have Delta Lake (a wrapper on top of the unstructured data, so looks relational).</li>
-<li><strong>Data Mesh</strong>
-   - Decentralised data application, more on these in later chapters.</li>
-</ol>
+</li>
+<li><strong>Formats are open.</strong><ul>
+<li>Before: data was locked in a warehouse's proprietary format, readable only by its own engine.</li>
+<li>Now: Parquet files, served as Iceberg tables. Spark, Trino, DuckDB, etc. can all read the same copy.</li>
+</ul>
+</li>
+<li><strong>ELT instead of ETL.</strong><ul>
+<li>Before: transform first, then load. If requirements changed, the raw data was often gone.</li>
+<li>Now: load raw data first, transform later. If the logic changes, replay from raw.</li>
+<li>This is the idea behind the <strong>medallion architecture</strong>: bronze (raw), silver (cleaned), gold (ready to use).</li>
+</ul>
+</li>
+</ul>
+<p>More on this in <a href="/posts/10-data-engineering/">Data engineering in 2026</a>.</p>
 <hr />
 <h2 id="2026-01-23">2026-01-23</h2>
 <p>Notes taken from reading chapters 4/5 of <a href="https://learning.oreilly.com/library/view/deciphering-data-architectures/9781098150754/">Deciphering Data Architectures</a> by James Serra.</p>
 <h3 id="the-relational-data-warehouse">The Relational Data Warehouse</h3>
 <p>A relational data warehouse is a SQL database that has aggregate information from different sources.
 It is not a dumping ground for data, since it is structured.
-Usually constructed as a denormalised table (as oppose to database views (since these would impact the underlying tables)).</p>
+Usually constructed as a denormalised table (as opposed to database views, since these would impact the underlying tables).</p>
 <p>An ETL may be used to hydrate the RDW.</p>
 <p>Why use a RDW?</p>
 <ul>
 <li>Reduce stress on production system</li>
 <li>Optimize for read access.</li>
 <li>Integrate multiple data sources.</li>
-<li>Upgrade against application upgraes.</li>
-<li>Single source of truth for anlaytical data (don't have inconsistency in the analytical system, only a single anlaytics db).</li>
+<li>Upgrade against application upgrades.</li>
+<li>Single source of truth for analytical data (don't have inconsistency in the analytical system, only a single analytics db).</li>
 </ul>
-<p>Generally, you take a <strong>top-down</strong> approach when buidling the RDW:</p>
+<p>Generally, you take a <strong>top-down</strong> approach when building the RDW:</p>
 <ul>
 <li>Determine what is the data you want to store</li>
 <li>Build the tables</li>
@@ -88,7 +104,7 @@ Usually constructed as a denormalised table (as oppose to database views (since 
 </ul>
 <p>How to determine what data to extract and add in the ETL?</p>
 <ul>
-<li>Timestap</li>
+<li>Timestamp</li>
 <li>Change Data Capture (INSERT, UPDATE in the application database).</li>
 </ul>
 <h3 id="data-lake">Data Lake</h3>
@@ -100,7 +116,9 @@ It is schema-on-read (a.k.a. you determine the schema of the data when you look 
 <li>RDW usually requires a batch, here we don't need any of this, can just dump whenever.</li>
 </ul>
 <p>Generally you use a <strong>bottom-up</strong> approach when building data lakes:</p>
-<h2 id="--ingest-the-data-just-in-case--data-stockpiling">- Ingest the data (just in case == <strong>data stockpiling</strong>).</h2>
+<ul>
+<li>Ingest the data (just in case == <strong>data stockpiling</strong>).</li>
+</ul>
 <p>See the difference between top-down and bottom-up in this picture</p>
 <p><img alt="alt text" src="til-2026-01-23-top-vs-down.png" title="Top-down vs Bottom-up approach" /></p>
 <p>Generally, you should organise your data lake in layers:</p>
@@ -119,8 +137,61 @@ It is schema-on-read (a.k.a. you determine the schema of the data when you look 
 <li>Backup and disaster recovery</li>
 <li>Data partitioning</li>
 </ul>
+<hr />
+<h2 id="2026-01-20">2026-01-20</h2>
+<p>Notes taken from reading chapters 1/2 of <a href="https://learning.oreilly.com/library/view/deciphering-data-architectures/9781098150754/">Deciphering Data Architectures</a> by James Serra.</p>
+<h3 id="what-is-big-data">What is Big Data?</h3>
+<p>Big Data is <strong>all the data</strong> you can think of in your org. (Enterprise Resource Planning (ERP), Customer Relationship Management (CRM), etc.).</p>
+<p>There are 6 characteristics of Big Data</p>
+<ul>
+<li>Volume - how much there is.</li>
+<li>Variety - type of data (XML, JSON, etc.).</li>
+<li>Velocity - how quickly is it generated.</li>
+<li>Veracity - how valid is it.</li>
+<li>Variability - how variable is it.</li>
+<li>Value - how much value does it have.</li>
+</ul>
+<p>Each company is on a journey towards <strong>data maturity</strong>.</p>
+<h3 id="types-of-data-architectures">Types of Data Architectures</h3>
+<ol>
+<li>Relational databases (SQL). Good for OLTP, bad for analytics.</li>
+<li>Relational Data Warehouse (RDW)<ul>
+<li>Data processing + data storage</li>
+<li>Relational, schema-on-write, the data is schematised when writing it.</li>
+<li>Data in relational db is copied in RDW.</li>
+<li>Not optimized for large amounts of data</li>
+</ul>
+</li>
+<li><strong>Data Lake</strong><ul>
+<li>Only a storage (objects, e.g. Hadoop's HDFS)</li>
+<li>Think of it as a file system</li>
+<li>Schema-on-read, data is unstructured in write</li>
+<li>Limited scalability.</li>
+<li>Ease of write (compared to RDW), but hard of use since no schema.</li>
+</ul>
+</li>
+<li><strong>Modern Data Warehouse</strong><ul>
+<li>Combination of 2 and 3.</li>
+</ul>
+</li>
+<li><strong>Data Fabric</strong><ul>
+<li>Think 4 but with more bells and whistles (APIs, metadata, etc.)</li>
+</ul>
+</li>
+<li><strong>Data Lakehouse</strong><ul>
+<li>Get rid of the relational part of a <strong>Modern Data Warehouse</strong>, but have Delta Lake (a wrapper on top of the unstructured data, so looks relational).</li>
+</ul>
+</li>
+<li><strong>Data Mesh</strong><ul>
+<li>Decentralised data application, more on these in later chapters.</li>
+</ul>
+</li>
+</ol>
+<hr />
+<h2 id="2025-11-29">2025-11-29</h2>
+<p>Generally, in a CI/CD pipeline, <em>it is better to make the CI do the heavy lifting (artifact creations) than the CD</em>.</p>
+<p>Longer CD tasks will make rollbacks less easy, which isn't really desired.</p>
 </main>
-<hr>
-<footer><a href="https://github.com/jfgrea27">github</a> | <a href="https://www.linkedin.com/in/james-rea/">linkedin</a> | <a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a></footer>
+<footer><a href="https://github.com/jfgrea27">github</a><a href="https://www.linkedin.com/in/james-rea/">linkedin</a><a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a> <a href="/feed.xml">rss</a></footer>
 </body>
 </html>

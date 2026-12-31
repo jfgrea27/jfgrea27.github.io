@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talks | James Rea</title>
+<meta name="description" content="Talks I have given, on GitOps with Argo CD and Kargo.">
+<link rel="canonical" href="https://jfgrea27.github.io/talks/">
+<meta property="og:site_name" content="James Rea">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Talks">
+<meta property="og:description" content="Talks I have given, on GitOps with Argo CD and Kargo.">
+<meta property="og:url" content="https://jfgrea27.github.io/talks/">
+<meta property="og:image" content="https://jfgrea27.github.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+// Light or dark: the reader's saved choice, otherwise their device setting.
+const device = matchMedia("(prefers-color-scheme: dark)");
+const saved = () => { try { return localStorage.getItem("theme"); } catch { return null; } };
+const theme = () => saved() || (device.matches ? "dark" : "light");
+const root = document.documentElement;
+root.dataset.theme = theme();
+</script>
+<link rel="icon" href="/favicon/favicon.ico">
+<link rel="alternate" type="application/rss+xml" title="James Rea" href="/feed.xml">
+<link rel="preload" href="/fonts/JetBrainsMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css?v=13">
+
+</head>
+<body>
+<nav><a href="/"><img src="/favicon/favicon.ico" alt="" width="40" height="40">James Rea</a><a href="/posts/">posts</a><a href="/til/">til</a><a href="/projects/">projects</a><a href="/talks/">talks</a><a href="/papers/">papers</a><a href="/about/">about</a><button id="theme" type="button" role="switch" aria-label="Dark mode" title="Light or dark" hidden><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button></nav>
+<script>
+const button = document.getElementById("theme");
+function show(next) {
+  // Diagrams are drawn in one set of colours, so pages that have them reload to redraw.
+  if (next !== root.dataset.theme && document.querySelector("pre.mermaid")) return location.reload();
+  root.dataset.theme = next;
+  button.setAttribute("aria-checked", next === "dark");
+}
+button.hidden = false;
+show(theme());
+button.addEventListener("click", () => {
+  const next = root.dataset.theme === "dark" ? "light" : "dark";
+  try { localStorage.setItem("theme", next); } catch { root.dataset.theme = next; }
+  show(next);
+});
+device.addEventListener("change", () => show(theme()));
+</script>
+<main>
+<h1>Talks</h1>
+<h2 id="scaling-gitops-to-1000-apps-with-argo-cd--kargo">Scaling GitOps to 1,000+ Apps with Argo CD &amp; Kargo</h2>
+<p>May 2026, GitOps Monthly webinar by <a href="https://akuity.io">Akuity</a>, with Taylor Thomas (Akuity).</p>
+<p>How we run more than 1,000 Kubernetes deployments across six clusters at PolyAI, and what we learnt moving away from our old deployment pipelines:</p>
+<ul>
+<li>promoting changes between environments with Kargo;</li>
+<li>verifying deployments automatically, including Playwright tests;</li>
+<li>validating database migrations before they reach production;</li>
+<li>tracking DORA metrics.</li>
+</ul>
+<p><a href="https://youtu.be/kUsE2iSL9VI">Watch the recording</a> | <a href="https://landing.akuity.io/scaling-gitops-to-1000-apps-with-argo-cd-kargo">Webinar page</a></p>
+</main>
+<footer><a href="https://github.com/jfgrea27">github</a><a href="https://www.linkedin.com/in/james-rea/">linkedin</a><a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a> <a href="/feed.xml">rss</a></footer>
+</body>
+</html>

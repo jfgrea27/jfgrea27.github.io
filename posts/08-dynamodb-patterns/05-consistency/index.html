@@ -3,18 +3,83 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>05 - Consistency &amp; concurrency</title>
+<title>05 - Consistency &amp; concurrency | James Rea</title>
+<meta name="description" content="Staying correct when many clients write at once: conditional writes, optimistic locking, atomic counters, transactions, uniqueness, idempotency, GSI lag and distributed locks.">
+<link rel="canonical" href="https://jfgrea27.github.io/posts/08-dynamodb-patterns/05-consistency/">
+<meta property="og:site_name" content="James Rea">
+<meta property="og:type" content="article">
+<meta property="og:title" content="05 - Consistency &amp; concurrency">
+<meta property="og:description" content="Staying correct when many clients write at once: conditional writes, optimistic locking, atomic counters, transactions, uniqueness, idempotency, GSI lag and distributed locks.">
+<meta property="og:url" content="https://jfgrea27.github.io/posts/08-dynamodb-patterns/05-consistency/">
+<meta property="og:image" content="https://jfgrea27.github.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+// Light or dark: the reader's saved choice, otherwise their device setting.
+const device = matchMedia("(prefers-color-scheme: dark)");
+const saved = () => { try { return localStorage.getItem("theme"); } catch { return null; } };
+const theme = () => saved() || (device.matches ? "dark" : "light");
+const root = document.documentElement;
+root.dataset.theme = theme();
+</script>
 <link rel="icon" href="/favicon/favicon.ico">
-<link rel="stylesheet" href="/style.css?v=5">
-<script type="module">import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs"; mermaid.initialize({startOnLoad: true});</script>
+<link rel="alternate" type="application/rss+xml" title="James Rea" href="/feed.xml">
+<link rel="preload" href="/fonts/JetBrainsMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css?v=13">
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs";
+const font = '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
+// on phones keep diagrams at full size and let them scroll, rather than shrinking the text
+const dark = document.documentElement.dataset.theme === "dark";
+const c = dark
+  ? { ink: "#e6e6e6", box: "#16243d", edge: "#6ea8ff", line: "#a0a0a0", page: "#121212", group: "#1a1a1a", rule: "#5a5a5a" }
+  : { ink: "#1a1a1a", box: "#eef4ff", edge: "#0b57d0", line: "#555", page: "#fff", group: "#fafafa", rule: "#b5b5b5" };
+const useMaxWidth = window.innerWidth > 600;
+mermaid.initialize({
+  startOnLoad: false,
+  theme: "base",
+  themeVariables: {
+    fontFamily: font, fontSize: "14px",
+    darkMode: dark, background: c.page,
+    primaryColor: c.box, primaryBorderColor: c.edge, primaryTextColor: c.ink,
+    lineColor: c.line, textColor: c.ink, edgeLabelBackground: c.page,
+    clusterBkg: c.group, clusterBorder: c.rule, titleColor: c.ink,
+    actorBkg: c.box, actorBorder: c.edge, actorTextColor: c.ink, actorLineColor: c.rule, signalColor: c.line, signalTextColor: c.ink,
+    noteBkgColor: c.group, noteBorderColor: c.rule, noteTextColor: c.ink, labelBoxBkgColor: c.group, labelBoxBorderColor: c.rule, labelTextColor: c.ink,
+  },
+  themeCSS: ".node rect, .cluster rect, rect.actor { rx: 6px; ry: 6px; } .cluster rect { stroke-dasharray: 5 4; } .cluster-label { font-weight: 700; } .edgeLabel { font-size: 13px; } .messageText, .noteText, .noteText > tspan, text.actor > tspan { font-size: 14px !important; }",
+  flowchart: { useMaxWidth, curve: "basis", padding: 14, rankSpacing: 40, wrappingWidth: 260, subGraphTitleMargin: { top: 4, bottom: 10 } },
+  sequence: { useMaxWidth, mirrorActors: false, messageFontSize: 14, actorFontSize: 14, noteFontSize: 14, noteMargin: 14, wrapPadding: 14, messageFontFamily: font, actorFontFamily: font, noteFontFamily: font },
+});
+// boxes are sized from the text, so the font has to be there first
+await Promise.allSettled([document.fonts.load("14px 'JetBrains Mono'"), document.fonts.load("700 14px 'JetBrains Mono'")]);
+await mermaid.run();
+</script>
 </head>
 <body>
-<nav><a href="/">home</a> | <a href="/posts/">posts</a> | <a href="/til/">til</a> | <a href="/journey/">journey</a> | <a href="/about/">about</a></nav>
-<hr>
+<nav><a href="/"><img src="/favicon/favicon.ico" alt="" width="40" height="40">James Rea</a><a href="/posts/">posts</a><a href="/til/">til</a><a href="/projects/">projects</a><a href="/talks/">talks</a><a href="/papers/">papers</a><a href="/about/">about</a><button id="theme" type="button" role="switch" aria-label="Dark mode" title="Light or dark" hidden><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button></nav>
+<script>
+const button = document.getElementById("theme");
+function show(next) {
+  // Diagrams are drawn in one set of colours, so pages that have them reload to redraw.
+  if (next !== root.dataset.theme && document.querySelector("pre.mermaid")) return location.reload();
+  root.dataset.theme = next;
+  button.setAttribute("aria-checked", next === "dark");
+}
+button.hidden = false;
+show(theme());
+button.addEventListener("click", () => {
+  const next = root.dataset.theme === "dark" ? "light" : "dark";
+  try { localStorage.setItem("theme", next); } catch { root.dataset.theme = next; }
+  show(next);
+});
+device.addEventListener("change", () => show(theme()));
+</script>
 <main>
 <p><a href="/posts/08-dynamodb-patterns/">&larr; DynamoDB patterns</a></p>
 <h1>05 - Consistency &amp; concurrency</h1>
-<p><small>2026-10-20</small></p>
+<p class="tags"><small>2026-10-20</small> <a href="/tags/#dynamodb">#dynamodb</a> <a href="/tags/#aws">#aws</a> <a href="/tags/#databases">#databases</a> <a href="/tags/#concurrency">#concurrency</a> <a href="/tags/#transactions">#transactions</a></p>
 <p>This part is about staying correct when many clients write at once. DynamoDB has no locks in the usual sense. Instead, every write can carry a <strong>condition</strong> that DynamoDB checks atomically on the server, and every pattern on this page is built from that one primitive (plus transactions for the multi-item cases).</p>
 <p>The ideas build on each other. <strong>Conditional writes</strong> reject a write unless the item is in the state we expect: it doesn't exist yet, a field has a given value, or there's enough balance left. <strong>Optimistic locking</strong> is just a conditional write on a <code>version</code> number: we read, change, and write only if the version hasn't moved, retrying if it has. <strong>Atomic updates</strong> (<code>ADD</code>, <code>SET x = x + :n</code>) change a value on the server, so there's no read-modify-write race at all. <strong>Transactions</strong> make up to 100 writes all-or-nothing, and they're also how we enforce uniqueness on a non-key attribute, by writing a sentinel item in the same transaction. <strong>Idempotency keys</strong> make retries safe: we record the request ID with a condition, so the second attempt gets the stored result back.</p>
 <p>Two warnings round it off. <strong>GSIs lag behind the table</strong>, so we should never use a GSI read to decide whether a write is safe. And <strong>distributed locks</strong> are conditional writes with a lease, kept for the rare cases that genuinely need mutual exclusion.</p>
@@ -1010,7 +1075,6 @@ false
 <hr>
 <p>&larr; <a href="/posts/08-dynamodb-patterns/04-item-size/">04 - Item size &amp; large data</a> | <a href="/posts/08-dynamodb-patterns/06-lifecycle-and-events/">06 - Lifecycle &amp; events</a> &rarr;</p>
 </main>
-<hr>
-<footer><a href="https://github.com/jfgrea27">github</a> | <a href="https://www.linkedin.com/in/james-rea/">linkedin</a> | <a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a></footer>
+<footer><a href="https://github.com/jfgrea27">github</a><a href="https://www.linkedin.com/in/james-rea/">linkedin</a><a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a> <a href="/feed.xml">rss</a></footer>
 </body>
 </html>

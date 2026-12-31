@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Topics | James Rea</title>
+<meta name="description" content="Every post by topic.">
+<link rel="canonical" href="https://jfgrea27.github.io/tags/">
+<meta property="og:site_name" content="James Rea">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Topics">
+<meta property="og:description" content="Every post by topic.">
+<meta property="og:url" content="https://jfgrea27.github.io/tags/">
+<meta property="og:image" content="https://jfgrea27.github.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+// Light or dark: the reader's saved choice, otherwise their device setting.
+const device = matchMedia("(prefers-color-scheme: dark)");
+const saved = () => { try { return localStorage.getItem("theme"); } catch { return null; } };
+const theme = () => saved() || (device.matches ? "dark" : "light");
+const root = document.documentElement;
+root.dataset.theme = theme();
+</script>
+<link rel="icon" href="/favicon/favicon.ico">
+<link rel="alternate" type="application/rss+xml" title="James Rea" href="/feed.xml">
+<link rel="preload" href="/fonts/JetBrainsMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css?v=13">
+
+</head>
+<body>
+<nav><a href="/"><img src="/favicon/favicon.ico" alt="" width="40" height="40">James Rea</a><a href="/posts/">posts</a><a href="/til/">til</a><a href="/projects/">projects</a><a href="/talks/">talks</a><a href="/papers/">papers</a><a href="/about/">about</a><button id="theme" type="button" role="switch" aria-label="Dark mode" title="Light or dark" hidden><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button></nav>
+<script>
+const button = document.getElementById("theme");
+function show(next) {
+  // Diagrams are drawn in one set of colours, so pages that have them reload to redraw.
+  if (next !== root.dataset.theme && document.querySelector("pre.mermaid")) return location.reload();
+  root.dataset.theme = next;
+  button.setAttribute("aria-checked", next === "dark");
+}
+button.hidden = false;
+show(theme());
+button.addEventListener("click", () => {
+  const next = root.dataset.theme === "dark" ? "light" : "dark";
+  try { localStorage.setItem("theme", next); } catch { root.dataset.theme = next; }
+  show(next);
+});
+device.addEventListener("change", () => show(theme()));
+</script>
+<main>
+<h1>Topics</h1>
+<p class="tags"><a href="#ai">#ai</a> <a href="#airflow">#airflow</a> <a href="#anti-patterns">#anti-patterns</a> <a href="#architecture">#architecture</a> <a href="#argocd">#argocd</a> <a href="#aws">#aws</a> <a href="#c">#c</a> <a href="#caching">#caching</a> <a href="#catalog">#catalog</a> <a href="#cdc">#cdc</a> <a href="#claude-code">#claude-code</a> <a href="#concurrency">#concurrency</a> <a href="#dagster">#dagster</a> <a href="#data-engineering">#data-engineering</a> <a href="#data-modelling">#data-modelling</a> <a href="#databases">#databases</a> <a href="#dbt">#dbt</a> <a href="#developer-tools">#developer-tools</a> <a href="#docker">#docker</a> <a href="#duckdb">#duckdb</a> <a href="#dynamodb">#dynamodb</a> <a href="#flink">#flink</a> <a href="#iceberg">#iceberg</a> <a href="#idempotency">#idempotency</a> <a href="#io">#io</a> <a href="#io_uring">#io_uring</a> <a href="#java">#java</a> <a href="#kafka">#kafka</a> <a href="#kubernetes">#kubernetes</a> <a href="#lakehouse">#lakehouse</a> <a href="#linux">#linux</a> <a href="#math">#math</a> <a href="#medallion">#medallion</a> <a href="#networking">#networking</a> <a href="#operations">#operations</a> <a href="#orchestration">#orchestration</a> <a href="#osi">#osi</a> <a href="#parquet">#parquet</a> <a href="#performance">#performance</a> <a href="#postgres">#postgres</a> <a href="#prefect">#prefect</a> <a href="#privacy">#privacy</a> <a href="#pyarrow">#pyarrow</a> <a href="#pyiceberg">#pyiceberg</a> <a href="#pytest">#pytest</a> <a href="#querying">#querying</a> <a href="#redis">#redis</a> <a href="#rust">#rust</a> <a href="#s3">#s3</a> <a href="#security">#security</a> <a href="#sharding">#sharding</a> <a href="#sql">#sql</a> <a href="#streaming">#streaming</a> <a href="#streamlit">#streamlit</a> <a href="#streams">#streams</a> <a href="#tcp">#tcp</a> <a href="#tee">#tee</a> <a href="#testing">#testing</a> <a href="#time-series">#time-series</a> <a href="#tls">#tls</a> <a href="#transactions">#transactions</a> <a href="#ttl">#ttl</a></p>
+<h3 id="ai">ai</h3>
+<ul><li><a href="/posts/10-enclai-architecture/">Giving AI agents tools without giving them your secrets</a></li><li><a href="/posts/06-ml-math/">Maths behind ML and AI</a></li><li><a href="/posts/06-ml-math/01-linear-regression/">01 - Linear regression</a></li><li><a href="/posts/06-ml-math/02-feed-forward-neural-network/">02 - Feed-forward Neural Network</a></li><li><a href="/posts/05-claude-code-workflows/">Claude Code: Lessons from the Trenches</a></li><li><a href="/posts/01-genai-and-tee/">GenAI and Trusted Execution Environments</a></li></ul>
+<h3 id="airflow">airflow</h3>
+<ul><li><a href="/posts/10-data-engineering/">Data engineering in 2026</a></li><li><a href="/posts/10-data-engineering/06-orchestration/">06 - Orchestration</a></li></ul>
+<h3 id="anti-patterns">anti-patterns</h3>
+<ul><li><a href="/posts/08-dynamodb-patterns/09-anti-patterns/">09 - What not to do</a></li></ul>
+<h3 id="architecture">architecture</h3>
+<ul><li><a href="/posts/04-buy-me-coffee/">So You Want To Buy Me Coffee?</a></li></ul>
+<h3 id="argocd">argocd</h3>
+<ul><li><a href="/posts/10-data-engineering/09-running-it/">09 - Running it</a></li></ul>
+<h3 id="aws">aws</h3>
+<ul><li><a href="/posts/08-dynamodb-patterns/">DynamoDB patterns</a></li><li><a href="/posts/08-dynamodb-patterns/01-intro-and-setup/">01 - Intro &amp; setup</a></li><li><a href="/posts/08-dynamodb-patterns/02-modelling/">02 - Modelling</a></li><li><a href="/posts/08-dynamodb-patterns/03-querying/">03 - Querying</a></li><li><a href="/posts/08-dynamodb-patterns/04-item-size/">04 - Item size &amp; large data</a></li><li><a href="/posts/08-dynamodb-patterns/05-consistency/">05 - Consistency &amp; concurrency</a></li><li><a href="/posts/08-dynamodb-patterns/08-operations/">08 - Operations</a></li><li><a href="/posts/08-dynamodb-patterns/09-anti-patterns/">09 - What not to do</a></li></ul>
+<h3 id="c">c</h3>
+<ul><li><a href="/posts/07-linux-io-models/">Linux I/O models</a></li></ul>
+<h3 id="caching">caching</h3>
+<ul><li><a href="/posts/08-dynamodb-patterns/07-performance-and-scale/">07 - Performance &amp; scale</a></li></ul>
+<h3 id="catalog">catalog</h3>
+<ul><li><a href="/posts/10-data-engineering/03-iceberg/">03 - Tables and catalogs: Iceberg</a></li></ul>
+<h3 id="cdc">cdc</h3>
+<ul><li><a href="/posts/08-dynamodb-patterns/06-lifecycle-and-events/">06 - Lifecycle &amp; events</a></li></ul>
+<h3 id="claude-code">claude-code</h3>
+<ul><li><a href="/posts/05-claude-code-workflows/">Claude Code: Lessons from the Trenches</a></li></ul>
+<h3 id="concurrency">concurrency</h3>
+<ul><li><a href="/posts/08-dynamodb-patterns/05-consistency/">05 - Consistency &amp; concurrency</a></li></ul>
+<h3 id="dagster">dagster</h3>
+<ul><li><a href="/posts/10-data-engineering/06-orchestration/">06 - Orchestration</a></li></ul>
+<h3 id="data-engineering">data-engineering</h3>
+<ul><li><a href="/posts/10-data-engineering/">Data engineering in 2026</a></li><li><a href="/posts/10-data-engineering/01-where-we-are/">01 - Where we are</a></li><li><a href="/posts/10-data-engineering/02-parquet/">02 - Parquet</a></li><li><a href="/posts/10-data-engineering/03-iceberg/">03 - Tables and catalogs: Iceberg</a></li><li><a href="/posts/10-data-engineering/04-medallion-layers/">04 - Bronze, silver and gold</a></li><li><a href="/posts/10-data-engineering/05-dbt-and-duckdb/">05 - Transformation: dbt on DuckDB</a></li><li><a href="/posts/10-data-engineering/06-orchestration/">06 - Orchestration</a></li><li><a href="/posts/10-data-engineering/07-serving/">07 - Serving</a></li><li><a href="/posts/10-data-engineering/08-testing/">08 - Testing and data quality</a></li><li><a href="/posts/10-data-engineering/09-running-it/">09 - Running it</a></li></ul>
+<h3 id="data-modelling">data-modelling</h3>
+<ul><li><a href="/posts/08-dynamodb-patterns/">DynamoDB patterns</a></li><li><a href="/posts/08-dynamodb-patterns/02-modelling/">02 - Modelling</a></li><li><a href="/posts/08-dynamodb-patterns/04-item-size/">04 - Item size &amp; large data</a></li></ul>
+<h3 id="databases">databases</h3>
+<ul><li><a href="/posts/08-dynamodb-patterns/">DynamoDB patterns</a></li><li><a href="/posts/08-dynamodb-patterns/01-intro-and-setup/">01 - Intro &amp; setup</a></li><li><a href="/posts/08-dynamodb-patterns/02-modelling/">02 - Modelling</a></li><li><a href="/posts/08-dynamodb-patterns/03-querying/">03 - Querying</a></li><li><a href="/posts/08-dynamodb-patterns/04-item-size/">04 - Item size &amp; large data</a></li><li><a href="/posts/08-dynamodb-patterns/05-consistency/">05 - Consistency &amp; concurrency</a></li><li><a href="/posts/08-dynamodb-patterns/08-operations/">08 - Operations</a></li><li><a href="/posts/08-dynamodb-patterns/09-anti-patterns/">09 - What not to do</a></li></ul>
+<h3 id="dbt">dbt</h3>
+<ul><li><a href="/posts/10-data-engineering/">Data engineering in 2026</a></li><li><a href="/posts/10-data-engineering/04-medallion-layers/">04 - Bronze, silver and gold</a></li><li><a href="/posts/10-data-engineering/05-dbt-and-duckdb/">05 - Transformation: dbt on DuckDB</a></li><li><a href="/posts/10-data-engineering/07-serving/">07 - Serving</a></li><li><a href="/posts/10-data-engineering/08-testing/">08 - Testing and data quality</a></li></ul>
+<h3 id="developer-tools">developer-tools</h3>
+<ul><li><a href="/posts/05-claude-code-workflows/">Claude Code: Lessons from the Trenches</a></li></ul>
+<h3 id="docker">docker</h3>
+<ul><li><a href="/posts/10-data-engineering/09-running-it/">09 - Running it</a></li><li><a href="/posts/08-dynamodb-patterns/01-intro-and-setup/">01 - Intro &amp; setup</a></li></ul>
+<h3 id="duckdb">duckdb</h3>
+<ul><li><a href="/posts/10-data-engineering/">Data engineering in 2026</a></li><li><a href="/posts/10-data-engineering/01-where-we-are/">01 - Where we are</a></li><li><a href="/posts/10-data-engineering/02-parquet/">02 - Parquet</a></li><li><a href="/posts/10-data-engineering/03-iceberg/">03 - Tables and catalogs: Iceberg</a></li><li><a href="/posts/10-data-engineering/05-dbt-and-duckdb/">05 - Transformation: dbt on DuckDB</a></li><li><a href="/posts/10-data-engineering/07-serving/">07 - Serving</a></li><li><a href="/posts/10-data-engineering/08-testing/">08 - Testing and data quality</a></li></ul>
+<h3 id="dynamodb">dynamodb</h3>
+<ul><li><a href="/posts/08-dynamodb-patterns/">DynamoDB patterns</a></li><li><a href="/posts/08-dynamodb-patterns/01-intro-and-setup/">01 - Intro &amp; setup</a></li><li><a href="/posts/08-dynamodb-patterns/02-modelling/">02 - Modelling</a></li><li><a href="/posts/08-dynamodb-patterns/03-querying/">03 - Querying</a></li><li><a href="/posts/08-dynamodb-patterns/04-item-size/">04 - Item size &amp; large data</a></li><li><a href="/posts/08-dynamodb-patterns/05-consistency/">05 - Consistency &amp; concurrency</a></li><li><a href="/posts/08-dynamodb-patterns/06-lifecycle-and-events/">06 - Lifecycle &amp; events</a></li><li><a href="/posts/08-dynamodb-patterns/07-performance-and-scale/">07 - Performance &amp; scale</a></li><li><a href="/posts/08-dynamodb-patterns/08-operations/">08 - Operations</a></li><li><a href="/posts/08-dynamodb-patterns/09-anti-patterns/">09 - What not to do</a></li></ul>
+<h3 id="flink">flink</h3>
+<ul><li><a href="/posts/04-buy-me-coffee/">So You Want To Buy Me Coffee?</a></li></ul>
+<h3 id="iceberg">iceberg</h3>
+<ul><li><a href="/posts/10-data-engineering/">Data engineering in 2026</a></li><li><a href="/posts/10-data-engineering/01-where-we-are/">01 - Where we are</a></li><li><a href="/posts/10-data-engineering/03-iceberg/">03 - Tables and catalogs: Iceberg</a></li><li><a href="/posts/10-data-engineering/05-dbt-and-duckdb/">05 - Transformation: dbt on DuckDB</a></li></ul>
+<h3 id="idempotency">idempotency</h3>
+<ul><li><a href="/posts/10-data-engineering/04-medallion-layers/">04 - Bronze, silver and gold</a></li></ul>
+<h3 id="io">io</h3>
+<ul><li><a href="/posts/07-linux-io-models/">Linux I/O models</a></li></ul>
+<h3 id="io_uring">io_uring</h3>
+<ul><li><a href="/posts/07-linux-io-models/">Linux I/O models</a></li></ul>
+<h3 id="java">java</h3>
+<ul><li><a href="/posts/03-kafka-patterns/">Kafka: a practical exploration</a></li></ul>
+<h3 id="kafka">kafka</h3>
+<ul><li><a href="/posts/04-buy-me-coffee/">So You Want To Buy Me Coffee?</a></li><li><a href="/posts/03-kafka-patterns/">Kafka: a practical exploration</a></li></ul>
+<h3 id="kubernetes">kubernetes</h3>
+<ul><li><a href="/posts/10-data-engineering/09-running-it/">09 - Running it</a></li></ul>
+<h3 id="lakehouse">lakehouse</h3>
+<ul><li><a href="/posts/10-data-engineering/">Data engineering in 2026</a></li><li><a href="/posts/10-data-engineering/01-where-we-are/">01 - Where we are</a></li></ul>
+<h3 id="linux">linux</h3>
+<ul><li><a href="/posts/07-linux-io-models/">Linux I/O models</a></li></ul>
+<h3 id="math">math</h3>
+<ul><li><a href="/posts/06-ml-math/">Maths behind ML and AI</a></li><li><a href="/posts/06-ml-math/01-linear-regression/">01 - Linear regression</a></li><li><a href="/posts/06-ml-math/02-feed-forward-neural-network/">02 - Feed-forward Neural Network</a></li></ul>
+<h3 id="medallion">medallion</h3>
+<ul><li><a href="/posts/10-data-engineering/04-medallion-layers/">04 - Bronze, silver and gold</a></li></ul>
+<h3 id="networking">networking</h3>
+<ul><li><a href="/posts/09-down-the-osi-stack/">Down the OSI stack: one request to example.com</a></li></ul>
+<h3 id="operations">operations</h3>
+<ul><li><a href="/posts/08-dynamodb-patterns/08-operations/">08 - Operations</a></li></ul>
+<h3 id="orchestration">orchestration</h3>
+<ul><li><a href="/posts/10-data-engineering/06-orchestration/">06 - Orchestration</a></li></ul>
+<h3 id="osi">osi</h3>
+<ul><li><a href="/posts/09-down-the-osi-stack/">Down the OSI stack: one request to example.com</a></li></ul>
+<h3 id="parquet">parquet</h3>
+<ul><li><a href="/posts/10-data-engineering/">Data engineering in 2026</a></li><li><a href="/posts/10-data-engineering/02-parquet/">02 - Parquet</a></li></ul>
+<h3 id="performance">performance</h3>
+<ul><li><a href="/posts/08-dynamodb-patterns/07-performance-and-scale/">07 - Performance &amp; scale</a></li></ul>
+<h3 id="postgres">postgres</h3>
+<ul><li><a href="/posts/10-data-engineering/07-serving/">07 - Serving</a></li></ul>
+<h3 id="prefect">prefect</h3>
+<ul><li><a href="/posts/10-data-engineering/06-orchestration/">06 - Orchestration</a></li></ul>
+<h3 id="privacy">privacy</h3>
+<ul><li><a href="/posts/10-enclai-architecture/">Giving AI agents tools without giving them your secrets</a></li><li><a href="/posts/01-genai-and-tee/01-types-of-tees/">01 - Types of TEEs</a></li></ul>
+<h3 id="pyarrow">pyarrow</h3>
+<ul><li><a href="/posts/10-data-engineering/02-parquet/">02 - Parquet</a></li></ul>
+<h3 id="pyiceberg">pyiceberg</h3>
+<ul><li><a href="/posts/10-data-engineering/03-iceberg/">03 - Tables and catalogs: Iceberg</a></li></ul>
+<h3 id="pytest">pytest</h3>
+<ul><li><a href="/posts/10-data-engineering/08-testing/">08 - Testing and data quality</a></li></ul>
+<h3 id="querying">querying</h3>
+<ul><li><a href="/posts/08-dynamodb-patterns/03-querying/">03 - Querying</a></li></ul>
+<h3 id="redis">redis</h3>
+<ul><li><a href="/posts/04-buy-me-coffee/">So You Want To Buy Me Coffee?</a></li></ul>
+<h3 id="rust">rust</h3>
+<ul><li><a href="/posts/09-down-the-osi-stack/">Down the OSI stack: one request to example.com</a></li></ul>
+<h3 id="s3">s3</h3>
+<ul><li><a href="/posts/10-data-engineering/09-running-it/">09 - Running it</a></li></ul>
+<h3 id="security">security</h3>
+<ul><li><a href="/posts/10-enclai-architecture/">Giving AI agents tools without giving them your secrets</a></li></ul>
+<h3 id="sharding">sharding</h3>
+<ul><li><a href="/posts/08-dynamodb-patterns/07-performance-and-scale/">07 - Performance &amp; scale</a></li></ul>
+<h3 id="sql">sql</h3>
+<ul><li><a href="/posts/10-data-engineering/05-dbt-and-duckdb/">05 - Transformation: dbt on DuckDB</a></li></ul>
+<h3 id="streaming">streaming</h3>
+<ul><li><a href="/posts/04-buy-me-coffee/">So You Want To Buy Me Coffee?</a></li><li><a href="/posts/03-kafka-patterns/">Kafka: a practical exploration</a></li></ul>
+<h3 id="streamlit">streamlit</h3>
+<ul><li><a href="/posts/10-data-engineering/07-serving/">07 - Serving</a></li></ul>
+<h3 id="streams">streams</h3>
+<ul><li><a href="/posts/08-dynamodb-patterns/06-lifecycle-and-events/">06 - Lifecycle &amp; events</a></li></ul>
+<h3 id="tcp">tcp</h3>
+<ul><li><a href="/posts/09-down-the-osi-stack/">Down the OSI stack: one request to example.com</a></li></ul>
+<h3 id="tee">tee</h3>
+<ul><li><a href="/posts/10-enclai-architecture/">Giving AI agents tools without giving them your secrets</a></li><li><a href="/posts/01-genai-and-tee/">GenAI and Trusted Execution Environments</a></li><li><a href="/posts/01-genai-and-tee/01-types-of-tees/">01 - Types of TEEs</a></li></ul>
+<h3 id="testing">testing</h3>
+<ul><li><a href="/posts/10-data-engineering/08-testing/">08 - Testing and data quality</a></li></ul>
+<h3 id="time-series">time-series</h3>
+<ul><li><a href="/posts/08-dynamodb-patterns/07-performance-and-scale/">07 - Performance &amp; scale</a></li></ul>
+<h3 id="tls">tls</h3>
+<ul><li><a href="/posts/09-down-the-osi-stack/">Down the OSI stack: one request to example.com</a></li></ul>
+<h3 id="transactions">transactions</h3>
+<ul><li><a href="/posts/08-dynamodb-patterns/05-consistency/">05 - Consistency &amp; concurrency</a></li></ul>
+<h3 id="ttl">ttl</h3>
+<ul><li><a href="/posts/08-dynamodb-patterns/06-lifecycle-and-events/">06 - Lifecycle &amp; events</a></li></ul>
+</main>
+<footer><a href="https://github.com/jfgrea27">github</a><a href="https://www.linkedin.com/in/james-rea/">linkedin</a><a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a> <a href="/feed.xml">rss</a></footer>
+</body>
+</html>

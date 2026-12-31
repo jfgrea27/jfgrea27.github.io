@@ -3,23 +3,61 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kafka: a practical exploration</title>
+<title>Kafka: a practical exploration | James Rea</title>
+<meta name="description" content="Kafka patterns through practical experiments: partitions, ordering, throughput and delivery semantics.">
+<link rel="canonical" href="https://jfgrea27.github.io/posts/03-kafka-patterns/">
+<meta property="og:site_name" content="James Rea">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Kafka: a practical exploration">
+<meta property="og:description" content="Kafka patterns through practical experiments: partitions, ordering, throughput and delivery semantics.">
+<meta property="og:url" content="https://jfgrea27.github.io/posts/03-kafka-patterns/">
+<meta property="og:image" content="https://jfgrea27.github.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+// Light or dark: the reader's saved choice, otherwise their device setting.
+const device = matchMedia("(prefers-color-scheme: dark)");
+const saved = () => { try { return localStorage.getItem("theme"); } catch { return null; } };
+const theme = () => saved() || (device.matches ? "dark" : "light");
+const root = document.documentElement;
+root.dataset.theme = theme();
+</script>
 <link rel="icon" href="/favicon/favicon.ico">
-<link rel="stylesheet" href="/style.css?v=5">
+<link rel="alternate" type="application/rss+xml" title="James Rea" href="/feed.xml">
+<link rel="preload" href="/fonts/JetBrainsMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css?v=13">
 
 </head>
 <body>
-<nav><a href="/">home</a> | <a href="/posts/">posts</a> | <a href="/til/">til</a> | <a href="/journey/">journey</a> | <a href="/about/">about</a></nav>
-<hr>
+<nav><a href="/"><img src="/favicon/favicon.ico" alt="" width="40" height="40">James Rea</a><a href="/posts/">posts</a><a href="/til/">til</a><a href="/projects/">projects</a><a href="/talks/">talks</a><a href="/papers/">papers</a><a href="/about/">about</a><button id="theme" type="button" role="switch" aria-label="Dark mode" title="Light or dark" hidden><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button></nav>
+<script>
+const button = document.getElementById("theme");
+function show(next) {
+  // Diagrams are drawn in one set of colours, so pages that have them reload to redraw.
+  if (next !== root.dataset.theme && document.querySelector("pre.mermaid")) return location.reload();
+  root.dataset.theme = next;
+  button.setAttribute("aria-checked", next === "dark");
+}
+button.hidden = false;
+show(theme());
+button.addEventListener("click", () => {
+  const next = root.dataset.theme === "dark" ? "light" : "dark";
+  try { localStorage.setItem("theme", next); } catch { root.dataset.theme = next; }
+  show(next);
+});
+device.addEventListener("change", () => show(theme()));
+</script>
 <main>
+<p><a href="/posts/">&larr; Posts</a></p>
 <h1>Kafka: a practical exploration</h1>
-<p><small>2025-11-29</small></p>
+<p class="tags"><small>2025-11-29</small> <a href="/tags/#kafka">#kafka</a> <a href="/tags/#streaming">#streaming</a> <a href="/tags/#java">#java</a></p>
 <p><a href="https://kafka.apache.org/">Apache Kafka</a> has become the <em>de facto</em> event streaming and processing platform in the industry.</p>
-<p>This set of articles explores Kafka through practical experiments, both as a learning tool as well as a resource for anyone who land on this side. All the code can be found in my <a href="https://github.com/jfgrea27/kafka-patterns">kafka-patterns</a> repository. This article will only show the screen recordings of the experiments, but you can ofcourse look at the code directly for each example by looking at the repository. The code is written in Java, the prefered language for Kafka applicatoins.</p>
+<p>This set of articles explores Kafka through practical experiments, both as a learning tool as well as a resource for anyone who lands on this site. All the code can be found in my <a href="https://github.com/jfgrea27/kafka-patterns">kafka-patterns</a> repository. This article will only show the screen recordings of the experiments, but you can of course look at the code directly for each example by looking at the repository. The code is written in Java, the preferred language for Kafka applications.</p>
 <h2 id="kafka-in-one-paragraph">Kafka in one paragraph</h2>
 <p>Kafka is an event streaming platform and stream processing platform.</p>
-<p>In short, messages are send by producers to a topic in the Kafka cluster. The leader broker in the topic's replica set will save the message and replicate the data across the replicas. Ordering of messages in topics is not guaranteed, however, topics have partitions, where the ordering of message consumption in given partition in topic is guaranteed. Consumers are organised in consumer groups per topic. Each consumer in consumer group can be assigned one or more partitions to process. Consumers commit offsets to store their current progress in processing the messages.</p>
-<p>Please refer to <a href="#terminology">Terminology</a> for a quick summary of the nomeclature, or the Kafka documentation for more details.</p>
+<p>In short, messages are sent by producers to a topic in the Kafka cluster. The leader broker in the topic's replica set will save the message and replicate the data across the replicas. Ordering of messages in topics is not guaranteed, however, topics have partitions, where the ordering of message consumption in a given partition is guaranteed. Consumers are organised in consumer groups per topic. Each consumer in consumer group can be assigned one or more partitions to process. Consumers commit offsets to store their current progress in processing the messages.</p>
+<p>Please refer to <a href="#terminology">Terminology</a> for a quick summary of the nomenclature, or the Kafka documentation for more details.</p>
 <h2 id="kafka-patterns">Kafka patterns</h2>
 <p>We will explore 5 patterns for now:</p>
 <ul>
@@ -43,10 +81,10 @@ You can see that messages are consumed from all partitions (0 and 1).</p>
 <p>We can define a <code>Partitioner</code> class that will generate a partition key for a given message. <code>ConstantPartitioner</code> will always send to <code>partition=0</code>.</p>
 <video src="02-partition-producer-consumer/demo.mp4" controls title="Example of partitioned topics"></video>
 
-<p>As you can see, consumer consuming from partition 0 (top left) will receive all the message, whilst consumer consuming from partition 1 (bottom left) will receive none of the messages. This shows that consumers that subscribed to a specific partition will only read messages on that partition.</p>
+<p>As you can see, consumer consuming from partition 0 (top left) will receive all the messages, whilst consumer consuming from partition 1 (bottom left) will receive none of the messages. This shows that consumers subscribed to a specific partition will only read messages on that partition.</p>
 <h3 id="03---ordering-of-messages-in-partition">03 - Ordering of messages in partition</h3>
-<p>As explained in <a href="#kafka-in-one-paragraph">background</a> section, messages are not guaranteed to be consumed in the right order in a given topic, but ordering is guaranteed in a partition in a topic is guaranteed.</p>
-<p>We will use the same <code>Partitioner</code> class in <a href="#02---partition-producer--consumer">02 topic partition in producer &amp; consumer</a>, but this time have the producer publish to both partitions. You should see that the ordering of the messages is preserved in each partition, namely, the monotonically incresing, although, a give partition may consume newer messages that were sent after messages in other partitions.</p>
+<p>As explained in the <a href="#kafka-in-one-paragraph">background</a> section, messages are not guaranteed to be consumed in the right order in a given topic, but ordering is guaranteed within a partition.</p>
+<p>We will use the same <code>Partitioner</code> class in <a href="#02---partition-producer--consumer">02 topic partition in producer &amp; consumer</a>, but this time have the producer publish to both partitions. You should see that the ordering of the messages is preserved in each partition, namely, the numbers increase monotonically, although a given partition may consume newer messages that were sent after messages in other partitions.</p>
 <h3 id="04---partition-vs-throughputparallelismscaling">04 - Partition vs {throughput,parallelism,scaling}</h3>
 <p>Tweaking the partition count per topic impacts throughput and parallelism</p>
 <ul>
@@ -56,13 +94,13 @@ You can see that messages are consumed from all partitions (0 and 1).</p>
 <p>Too many partitions can cause severe issues, including:</p>
 <ul>
 <li>Resource intensive on brokers: each partition requires resources (CPU, memory, IO, etc.).</li>
-<li>Failover slows: rebalancing load (e.g. consumer failure) take more time since Kafka coordinator needs to reallocate all partitions across replicas.</li>
+<li>Slower failover: rebalancing load (e.g. consumer failure) takes more time since Kafka coordinator needs to reallocate all partitions across replicas.</li>
 </ul>
-<p>From the consumer's perspective, if a topic has several partitions spread across several brokers, the throughput is larger since the read load on the brokers wil be spread across the brokers.
+<p>From the consumer's perspective, if a topic has several partitions spread across several brokers, the throughput is larger since the read load on the brokers will be spread across the brokers.
 From the producer's perspective, if a topic has several partitions spread across several brokers, the throughput is larger since the write load on the brokers will be spread across the brokers.</p>
 <p>Overall the right level of partitioning is required to maximise scalability and speed of the Kafka application.</p>
-<p>Below, we will run experiments with 1, 10 and 1000 partition(s) size topics, where a producer will publish as many messages as possible to the topic and then measure <em>consumer lag</em>. Consumer lag, the number of messages behind those published to partition, indicates whether consumers are keeping up producers. The consumers in this experiment will only run for 10 seconds from when their consume their first message.</p>
-<p>We would expect that larger partition will reduce consumer lags.</p>
+<p>Below, we will run experiments with 1, 10 and 1000 partition(s) size topics, where a producer will publish as many messages as possible to the topic and then measure <em>consumer lag</em>. Consumer lag, the number of messages behind those published to partition, indicates whether consumers are keeping up with producers. The consumers in this experiment will only run for 10 seconds from when they consume their first message.</p>
+<p>We would expect that larger partition counts will reduce consumer lag.</p>
 <p>Here are the <a href="04-partitions-vs-throughput/results.csv">results</a> for each partition count:</p>
 <table>
 <thead>
@@ -104,8 +142,8 @@ From the producer's perspective, if a topic has several partitions spread across
 <li>Exactly-once.</li>
 </ul>
 <p>In this section, we will look at delivery semantics from the perspective of the producer.</p>
-<p><em>At-leace-once</em></p>
-<p>The setup up for at-least-once semantic is as follows:</p>
+<p><em>At-least-once</em></p>
+<p>The setup for at-least-once semantic is as follows:</p>
 <div class="highlight"><pre><span></span><code># producer setup
 acks=all # waits all in-sync replicas (ISR) acknowledgement
 retries&gt;0 # retries if record is not sent
@@ -136,17 +174,17 @@ transactional.id=demo-tx-1
 <p>Here we see that Kafka requires a transaction to apply exactly-once delivery semantics. This transaction allows producers to send messages atomically to one/more topics (a.k.a. all or nothing).</p>
 <video src="05-producer-delivery-semantics/exactly-once-demo.mp4" controls title="Exactly-once delivery demo"></video>
 
-<p>As you can see, no message is dropped/delivered twice, regardless of the send/ack dropage simulated via toxiproxy.</p>
+<p>As you can see, no message is dropped/delivered twice, regardless of the send/ack dropping simulated via toxiproxy.</p>
 <p>Overall, this shows that different settings will impact delivery semantics. It is worth noting that depending on the application, a certain delivery semantic might be more suited. For example, low latency events like view clicks on a video most will probably not require accurate aggregate value, and so at-most-once delivery semantic is useful. Conversely, data analytics pipelines where crucial duplicate results can be cleaned up async will require at-least-once delivery semantics and finally exactly-once delivery semantics might be required in crucial cases such as financial transactions, where dropped or duplicate messages can be very costly. You must decide which delivery semantic makes most sense given the context.</p>
 <p>At-most-once has the lowest overheads since no ack is required.
-At least-once will require some acknowledgments, which increases overheads.
+At-least-once will require some acknowledgments, which increases overheads.
 Exactly-once will require the most overhead since a transaction, idempotency, retries and acks are all required. This will have performance impacts, but are worth the trade off in crucial contexts.</p>
 <h3 id="06---consumer-delivery-semantics">06 - Consumer delivery semantics</h3>
-<p>Consumers commit their progress as <a href="#offset">offset</a>. This offset dictates whether a given user has consumed the message. Crucially, how the application commits this offset will impact the delivery semantic from the consumer's perspective. There are 3 cases:</p>
+<p>Consumers commit their progress as <a href="#offset">offset</a>. This offset dictates whether a given consumer has consumed the message. Crucially, how the application commits this offset will impact the delivery semantic from the consumer's perspective. There are 3 cases:</p>
 <ul>
 <li>At-most-once: Consumer will read the message, commit message consumed and then process it. If the consumer fails during processing, the consumer won't consume the message again when back up.</li>
 <li>At-least-once: Consumer will read the message, process it and then commit message consumed. If the consumer fails just after processing, the consumer will consume the message again since the offset was not committed.</li>
-<li>Exactly-once: Consumer will messages that have been committed in the transaction <code>read_committed</code>.</li>
+<li>Exactly-once: Consumer will only read messages that have been committed in the transaction <code>read_committed</code>.</li>
 </ul>
 <p>We will explore 3 demos for each case:</p>
 <p><em>At-most-once</em></p>
@@ -160,7 +198,7 @@ auto.commit.interval.ms=5
 
 <p>As you can see, the consumer fails on every odd message, and it doesn't retry since it has already committed its consumption of these messages prior to processing them.</p>
 <p><em>At-least-once</em></p>
-<p>Here is the setup for at-most-once:</p>
+<p>Here is the setup for at-least-once:</p>
 <div class="highlight"><pre><span></span><code># consumer config
 enable.auto.commit=false
 </code></pre></div>
@@ -186,23 +224,28 @@ enable.auto.commit=false
 <h3 id="replication"><em>Replication</em></h3>
 <p>A replication of a Kafka Broker.</p>
 <h3 id="delivery-semantics"><em>Delivery Semantics</em></h3>
-<p>Delivery semantics describes what guarantees a sender/receiver has when sending/receiver a record in Kafka.</p>
+<p>Delivery semantics describes what guarantees a sender/receiver has when sending/receiving a record in Kafka.</p>
 <p>Delivery semantics can be analysed from both the producer and consumer's perspective.</p>
 <p>There are 3 kinds of delivery semantics:</p>
 <ul>
-<li>At-least-once semantic: messages are produced/consumed at least once, meaning duplicates sends/reads are possible.</li>
+<li>At-least-once semantic: messages are produced/consumed at least once, meaning duplicates sends/reads are possible.<ul>
 <li>Producer: Retries&gt;0, Acknowledgement of message delivery to all brokers is expected from producer. Loss of ack might lead to duplicate message sent.</li>
 <li>Consumer: If producer sends duplicates, consumer will consume more than once.</li>
-<li>At-most-once semantic: messages are produced/consumed at most once, meaning message might be read/send.</li>
+</ul>
+</li>
+<li>At-most-once semantic: messages are produced/consumed at most once, meaning message might be read/send.<ul>
 <li>Producer: Retries=0, Acknowledgement of message delivery to all brokers is not expected from producer. If producer fails before leader ack, then no retry -&gt; loss message.</li>
-<li>Exactly-once semantic: messages are produced/consumed exactly once.</li>
+</ul>
+</li>
+<li>Exactly-once semantic: messages are produced/consumed exactly once.<ul>
 <li>Producer: Idempotent producer - same messages to partition on topic will be deduplicated.</li>
 <li>Consumer: Complex set up, requires Kafka transactions (<code>isolation.level=read_committed</code>).</li>
+</ul>
+</li>
 </ul>
 <hr>
 <p>&larr; <a href="/posts/04-buy-me-coffee/">So You Want To Buy Me Coffee?</a> | <a href="/posts/01-genai-and-tee/">GenAI and Trusted Execution Environments</a> &rarr;</p>
 </main>
-<hr>
-<footer><a href="https://github.com/jfgrea27">github</a> | <a href="https://www.linkedin.com/in/james-rea/">linkedin</a> | <a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a></footer>
+<footer><a href="https://github.com/jfgrea27">github</a><a href="https://www.linkedin.com/in/james-rea/">linkedin</a><a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a> <a href="/feed.xml">rss</a></footer>
 </body>
 </html>

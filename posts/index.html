@@ -3,19 +3,57 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Posts</title>
+<title>Posts | James Rea</title>
+<meta name="description" content="Everything I have written, newest first.">
+<link rel="canonical" href="https://jfgrea27.github.io/posts/">
+<meta property="og:site_name" content="James Rea">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Posts">
+<meta property="og:description" content="Everything I have written, newest first.">
+<meta property="og:url" content="https://jfgrea27.github.io/posts/">
+<meta property="og:image" content="https://jfgrea27.github.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+// Light or dark: the reader's saved choice, otherwise their device setting.
+const device = matchMedia("(prefers-color-scheme: dark)");
+const saved = () => { try { return localStorage.getItem("theme"); } catch { return null; } };
+const theme = () => saved() || (device.matches ? "dark" : "light");
+const root = document.documentElement;
+root.dataset.theme = theme();
+</script>
 <link rel="icon" href="/favicon/favicon.ico">
-<link rel="stylesheet" href="/style.css?v=5">
+<link rel="alternate" type="application/rss+xml" title="James Rea" href="/feed.xml">
+<link rel="preload" href="/fonts/JetBrainsMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css?v=13">
 
 </head>
 <body>
-<nav><a href="/">home</a> | <a href="/posts/">posts</a> | <a href="/til/">til</a> | <a href="/journey/">journey</a> | <a href="/about/">about</a></nav>
-<hr>
+<nav><a href="/"><img src="/favicon/favicon.ico" alt="" width="40" height="40">James Rea</a><a href="/posts/">posts</a><a href="/til/">til</a><a href="/projects/">projects</a><a href="/talks/">talks</a><a href="/papers/">papers</a><a href="/about/">about</a><button id="theme" type="button" role="switch" aria-label="Dark mode" title="Light or dark" hidden><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button></nav>
+<script>
+const button = document.getElementById("theme");
+function show(next) {
+  // Diagrams are drawn in one set of colours, so pages that have them reload to redraw.
+  if (next !== root.dataset.theme && document.querySelector("pre.mermaid")) return location.reload();
+  root.dataset.theme = next;
+  button.setAttribute("aria-checked", next === "dark");
+}
+button.hidden = false;
+show(theme());
+button.addEventListener("click", () => {
+  const next = root.dataset.theme === "dark" ? "light" : "dark";
+  try { localStorage.setItem("theme", next); } catch { root.dataset.theme = next; }
+  show(next);
+});
+device.addEventListener("change", () => show(theme()));
+</script>
 <main>
 <h1 id="posts">Posts</h1>
-<ul>
-<li>2026-12-31 &mdash; <a href="/posts/10-enclai-architecture/">Giving AI agents tools without giving them your secrets</a><br>The architecture of EnclAI: tools and their credentials run inside a hardware enclave, behind a gateway that checks each call against a policy and signs what happened.</li>
-<li>2026-12-30 &mdash; <a href="/posts/10-data-engineering/">Data engineering in 2026</a><br>Where data engineering has got to: Parquet in object storage, Iceberg tables, medallion layers, dbt on DuckDB, orchestration, serving, testing and running it, in nine posts.
+<p>Browse by <a href="/tags/">topic</a>, or subscribe by <a href="/feed.xml">RSS</a>.</p>
+<ul class="posts full">
+<li><time>2026-12-31</time><span><a href="/posts/10-enclai-architecture/">Giving AI agents tools without giving them your secrets</a></span><p>The architecture of EnclAI: tools and their credentials run inside a hardware enclave, behind a gateway that checks each call against a policy and signs what happened.</p></li>
+<li><time>2026-12-30</time><span><a href="/posts/10-data-engineering/">Data engineering in 2026</a> <small>9 parts</small></span><p>Where data engineering has got to: Parquet in object storage, Iceberg tables, medallion layers, dbt on DuckDB, orchestration, serving, testing and running it, in nine posts.</p>
 <ul>
 <li><a href="/posts/10-data-engineering/01-where-we-are/">01 - Where we are</a></li>
 <li><a href="/posts/10-data-engineering/02-parquet/">02 - Parquet</a></li>
@@ -27,8 +65,8 @@
 <li><a href="/posts/10-data-engineering/08-testing/">08 - Testing and data quality</a></li>
 <li><a href="/posts/10-data-engineering/09-running-it/">09 - Running it</a></li>
 </ul></li>
-<li>2026-11-04 &mdash; <a href="/posts/09-down-the-osi-stack/">Down the OSI stack: one request to example.com</a><br>Every packet caused by GET https://example.com, decoded layer by layer from the Ethernet frame up to the decrypted HTTP response, with the Rust code that decodes it.</li>
-<li>2026-10-20 &mdash; <a href="/posts/08-dynamodb-patterns/">DynamoDB patterns</a><br>43 DynamoDB design patterns, from key design to global tables, each with a runnable demo against DynamoDB Local.
+<li><time>2026-11-04</time><span><a href="/posts/09-down-the-osi-stack/">Down the OSI stack: one request to example.com</a></span><p>Every packet caused by GET https://example.com, decoded layer by layer from the Ethernet frame up to the decrypted HTTP response, with the Rust code that decodes it.</p></li>
+<li><time>2026-10-20</time><span><a href="/posts/08-dynamodb-patterns/">DynamoDB patterns</a> <small>9 parts</small></span><p>43 DynamoDB design patterns, from key design to global tables, each with a runnable demo against DynamoDB Local.</p>
 <ul>
 <li><a href="/posts/08-dynamodb-patterns/01-intro-and-setup/">01 - Intro &amp; setup</a></li>
 <li><a href="/posts/08-dynamodb-patterns/02-modelling/">02 - Modelling</a></li>
@@ -40,22 +78,21 @@
 <li><a href="/posts/08-dynamodb-patterns/08-operations/">08 - Operations</a></li>
 <li><a href="/posts/08-dynamodb-patterns/09-anti-patterns/">09 - What not to do</a></li>
 </ul></li>
-<li>2026-10-09 &mdash; <a href="/posts/07-linux-io-models/">Linux I/O models</a><br>The five ways a Linux process can wait for data, explored through small C programs and strace.</li>
-<li>2026-01-31 &mdash; <a href="/posts/06-ml-math/">Maths behind ML and AI</a><br>An exploration of the mathematics behind ML/AI from fundamentals
+<li><time>2026-10-09</time><span><a href="/posts/07-linux-io-models/">Linux I/O models</a></span><p>The five ways a Linux process can wait for data, explored through small C programs and strace.</p></li>
+<li><time>2026-01-31</time><span><a href="/posts/06-ml-math/">Maths behind ML and AI</a> <small>2 parts</small></span><p>An exploration of the mathematics behind ML/AI from fundamentals</p>
 <ul>
 <li><a href="/posts/06-ml-math/01-linear-regression/">01 - Linear regression</a></li>
 <li><a href="/posts/06-ml-math/02-feed-forward-neural-network/">02 - Feed-forward Neural Network</a></li>
 </ul></li>
-<li>2026-01-14 &mdash; <a href="/posts/05-claude-code-workflows/">Claude Code: Lessons from the Trenches</a><br>A practical guide to Claude Code through 8 progressive exercises - from basic prompting to MCPs and context management.</li>
-<li>2026-01-14 &mdash; <a href="/posts/04-buy-me-coffee/">So You Want To Buy Me Coffee?</a><br>The journey of a techy coffee shop owner building real-time dashboards - from cron jobs to Kafka + Flink</li>
-<li>2025-11-29 &mdash; <a href="/posts/03-kafka-patterns/">Kafka: a practical exploration</a><br>Exploration of Kafka configurations.</li>
-<li>2025-08-26 &mdash; <a href="/posts/01-genai-and-tee/">GenAI and Trusted Execution Environments</a><br>An intro to a series on deploying GenAI applications in TEEs.
+<li><time>2026-01-14</time><span><a href="/posts/05-claude-code-workflows/">Claude Code: Lessons from the Trenches</a></span><p>A practical guide to Claude Code through 8 progressive exercises - from basic prompting to MCPs and context management.</p></li>
+<li><time>2026-01-14</time><span><a href="/posts/04-buy-me-coffee/">So You Want To Buy Me Coffee?</a></span><p>The journey of a techy coffee shop owner building real-time dashboards - from cron jobs to Kafka + Flink</p></li>
+<li><time>2025-11-29</time><span><a href="/posts/03-kafka-patterns/">Kafka: a practical exploration</a></span><p>Kafka patterns through practical experiments: partitions, ordering, throughput and delivery semantics.</p></li>
+<li><time>2025-08-26</time><span><a href="/posts/01-genai-and-tee/">GenAI and Trusted Execution Environments</a></span><p>An intro to a series on deploying GenAI applications in TEEs.</p>
 <ul>
 <li><a href="/posts/01-genai-and-tee/01-types-of-tees/">01 - Types of TEEs</a></li>
 </ul></li>
 </ul>
 </main>
-<hr>
-<footer><a href="https://github.com/jfgrea27">github</a> | <a href="https://www.linkedin.com/in/james-rea/">linkedin</a> | <a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a></footer>
+<footer><a href="https://github.com/jfgrea27">github</a><a href="https://www.linkedin.com/in/james-rea/">linkedin</a><a href="https://www.buymeacoffee.com/jfgrea27">buy me a coffee</a> <a href="/feed.xml">rss</a></footer>
 </body>
 </html>
