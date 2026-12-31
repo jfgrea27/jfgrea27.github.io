@@ -129,7 +129,7 @@ In the context of TEEs, the TCB varies depending on the type of TEE. For instanc
 
 Smaller TCB might not always make sense, especially if your application has a significant memory footprint. Please read [The TEE Zoo](#the-tee-zoo) for details on this.
 
-### Remove Attestation
+### Remote Attestation
 
 Remote attestation is a security mechanism that lets one computer (the _verifier_) cryptographically prove that another computer (the _prover_) is running **specifc, untamptered software on genuine trusted hardware**.
 
